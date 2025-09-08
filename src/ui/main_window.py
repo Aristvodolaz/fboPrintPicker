@@ -1,10 +1,10 @@
 from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                              QPushButton, QLabel, QTextEdit, QMessageBox,
                              QFormLayout, QLineEdit, QGroupBox, QComboBox,
-                             QFileDialog, QListWidget, QTabWidget)
-from PyQt5.QtCore import QTimer, Qt
+                             QFileDialog, QListWidget, QTabWidget, QGridLayout,
+                             QFrame)
+from PyQt5.QtCore import QTimer, Qt, QSettings
 from PyQt5.QtGui import QMovie
-from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QPixmap
 from PIL import Image, ImageEnhance
 import tempfile
@@ -38,6 +38,60 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Печать этикеток")
         self.setMinimumSize(1024, 768)  # Увеличиваем минимальный размер окна
         
+        # Устанавливаем стиль приложения
+        self.setStyleSheet("""
+            QGroupBox {
+                font-weight: bold;
+                border: 1px solid #cccccc;
+                border-radius: 5px;
+                margin-top: 10px;
+                padding-top: 10px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 5px 0 5px;
+            }
+            QPushButton {
+                background-color: #4a86e8;
+                color: white;
+                border: none;
+                border-radius: 3px;
+                padding: 5px 10px;
+            }
+            QPushButton:hover {
+                background-color: #3a76d8;
+            }
+            QPushButton:pressed {
+                background-color: #2a66c8;
+            }
+            QPushButton:disabled {
+                background-color: #cccccc;
+            }
+            QLineEdit {
+                border: 1px solid #cccccc;
+                border-radius: 3px;
+                padding: 3px;
+            }
+            QTabWidget::pane {
+                border: 1px solid #cccccc;
+                border-radius: 3px;
+            }
+            QTabBar::tab {
+                background-color: #f0f0f0;
+                border: 1px solid #cccccc;
+                border-bottom: none;
+                border-top-left-radius: 3px;
+                border-top-right-radius: 3px;
+                padding: 5px 10px;
+                margin-right: 2px;
+            }
+            QTabBar::tab:selected {
+                background-color: white;
+                border-bottom: 1px solid white;
+            }
+        """)
+        
         # Инициализация компонентов
         self.printer = None
         self.qr_generator = QRGenerator()
@@ -45,12 +99,53 @@ class MainWindow(QMainWindow):
         self.pdf_handler = PDFHandler()
         self.excel_handler = ExcelHandler()
         
+        # Инициализация настроек
+        self.settings = QSettings("Komus", "FBO Label Printer")
+        
+        
         # Переменные для хранения путей к файлам
         self.current_pdf_path = "Файл PDF не загружен"
         self.current_excel_path = "Файл Excel не загружен"
         
-        # Флаг для отслеживания состояния поиска
+        # Компоненты для Яндекс.Маркет
+        self.yandex_pdf_handler = PDFHandler()  # Отдельный обработчик для Яндекс.Маркет
+        self.yandex_excel_handler = ExcelHandler()  # Отдельный обработчик Excel для Яндекс.Маркет
+        
+        # Переменные для хранения путей к файлам Яндекс.Маркет
+        self.current_yandex_pdf_path = "Файл PDF не загружен"
+        self.current_yandex_excel_path = "Файл Excel не загружен"
+        
+        # Компоненты для Wildberries
+        self.wb_pdf_handler = PDFHandler()  # Отдельный обработчик для Wildberries
+        self.wb_excel_handler = ExcelHandler()  # Отдельный обработчик Excel для Wildberries
+        
+        # Переменные для хранения путей к файлам Wildberries
+        self.current_wb_pdf_path = "Файл PDF не загружен"
+        self.current_wb_excel_path = "Файл Excel не загружен"
+        
+        # Флаги для отслеживания состояния поиска и QR
         self.is_searching = False
+        self.is_qr_scanning = False
+        
+        # Сообщения о статусе
+        self.status_messages = {
+            "qr_scanning": "Сканирование QR-кода...",
+            "searching": "Поиск этикетки...",
+            "processing": "Обработка изображения...",
+            "printing": "Печать...",
+            "success": "Готово!",
+            "error": "Ошибка!"
+        }
+        
+        # Пути к анимированным индикаторам для разных процессов
+        # Используем только loading.gif, так как это единственный доступный файл
+        self.loader_icons = {
+            "qr_scanning": "loading.gif",
+            "searching": "loading.gif",
+            "processing": "loading.gif",
+            "printing": "loading.gif",
+            "default": "loading.gif"
+        }
         
         # Таймер для автоматического обновления списка принтеров
         self.printer_update_timer = QTimer()
@@ -63,24 +158,370 @@ class MainWindow(QMainWindow):
         # Сразу обновляем список принтеров
         self.update_printer_list()
         
-    def show_loading(self):
-        """Показать индикатор загрузки"""
-        self.is_searching = True
-        self.loading_movie.start()
-        self.loading_label.show()
-        self.find_button.setEnabled(False)
-        self.znd_input.setEnabled(False)
+        # Загружаем сохраненные настройки
+        self.load_settings()
         
-    def hide_loading(self):
-        """Скрыть индикатор загрузки"""
+    def show_loading(self, is_yandex=False, is_wb=False, status_type="searching"):
+        """Показать индикатор загрузки с определенным статусом"""
+        self.is_searching = True
+        
+        # Устанавливаем флаг сканирования QR, если нужно
+        if status_type == "qr_scanning":
+            self.is_qr_scanning = True
+        
+        # Получаем текст статуса
+        status_text = self.status_messages.get(status_type, "Поиск...")
+        
+        # Получаем путь к соответствующему анимированному индикатору
+        loader_icon = self.loader_icons.get(status_type, self.loader_icons["default"])
+        
+        # Определяем, какая вкладка активна
+        current_tab_index = self.tab_widget.currentIndex()
+        
+        # Показываем индикатор загрузки в зависимости от активной вкладки
+        if current_tab_index == 1 or is_wb:  # Вкладка Wildberries
+            # Создаем новый QMovie с соответствующей анимацией
+            self.wb_loading_movie = QMovie(loader_icon)
+            self.wb_loading_label.setMovie(self.wb_loading_movie)
+            self.wb_loading_movie.start()
+            self.wb_loading_label.show()
+            self.wb_status_label.setText(status_text)
+            self.wb_status_label.show()
+            self.wb_find_button.setEnabled(False)
+            self.wb_znd_input.setEnabled(False)
+        elif current_tab_index == 2 or is_yandex:  # Вкладка Яндекс.Маркет
+            # Создаем новый QMovie с соответствующей анимацией
+            self.yandex_loading_movie = QMovie(loader_icon)
+            self.yandex_loading_label.setMovie(self.yandex_loading_movie)
+            self.yandex_loading_movie.start()
+            self.yandex_loading_label.show()
+            self.yandex_status_label.setText(status_text)
+            self.yandex_status_label.show()
+            self.yandex_find_button.setEnabled(False)
+            self.yandex_znd_input.setEnabled(False)
+        else:  # Вкладка OZON
+            # Создаем новый QMovie с соответствующей анимацией
+            self.loading_movie = QMovie(loader_icon)
+            self.loading_label.setMovie(self.loading_movie)
+            self.loading_movie.start()
+            self.loading_label.show()
+            self.status_label.setText(status_text)
+            self.status_label.show()
+            self.find_button.setEnabled(False)
+            self.znd_input.setEnabled(False)
+        
+    def hide_loading(self, is_yandex=False, is_wb=False, status_type="success"):
+        """Скрыть индикатор загрузки и показать статус"""
         self.is_searching = False
-        self.loading_movie.stop()
-        self.loading_label.hide()
-        self.find_button.setEnabled(True)
-        self.znd_input.setEnabled(True)
+        self.is_qr_scanning = False
+        
+        # Получаем текст статуса
+        status_text = self.status_messages.get(status_type, "Готово!")
+        
+        # Определяем, какая вкладка активна
+        current_tab_index = self.tab_widget.currentIndex()
+        
+        # Скрываем индикатор загрузки в зависимости от активной вкладки
+        if current_tab_index == 1 or is_wb:  # Вкладка Wildberries
+            self.wb_loading_movie.stop()
+            self.wb_loading_label.hide()
+            self.wb_status_label.setText(status_text)
+            
+            # Если успешно, показываем на короткое время и скрываем
+            if status_type == "success":
+                QTimer.singleShot(2000, self.wb_status_label.hide)
+            
+            self.wb_find_button.setEnabled(True)
+            self.wb_znd_input.setEnabled(True)
+        elif current_tab_index == 2 or is_yandex:  # Вкладка Яндекс.Маркет
+            self.yandex_loading_movie.stop()
+            self.yandex_loading_label.hide()
+            self.yandex_status_label.setText(status_text)
+            
+            # Если успешно, показываем на короткое время и скрываем
+            if status_type == "success":
+                QTimer.singleShot(2000, self.yandex_status_label.hide)
+                
+            self.yandex_find_button.setEnabled(True)
+            self.yandex_znd_input.setEnabled(True)
+        else:  # Вкладка OZON
+            self.loading_movie.stop()
+            self.loading_label.hide()
+            self.status_label.setText(status_text)
+            
+            # Если успешно, показываем на короткое время и скрываем
+            if status_type == "success":
+                QTimer.singleShot(2000, self.status_label.hide)
+                
+            self.find_button.setEnabled(True)
+            self.znd_input.setEnabled(True)
+        
+    def save_settings(self):
+        """Сохранение настроек в файл"""
+        # Сохраняем настройки для Яндекс.Маркет
+        self.settings.setValue("yandex/width", self.yandex_width_input.text())
+        self.settings.setValue("yandex/height", self.yandex_height_input.text())
+        self.settings.setValue("yandex/dpi", self.yandex_dpi_input.text())
+        
+        # Сохраняем настройки для Ozon
+        self.settings.setValue("ozon/width", self.ozon_width_input.text())
+        self.settings.setValue("ozon/height", self.ozon_height_input.text())
+        self.settings.setValue("ozon/dpi", self.ozon_dpi_input.text())
+        
+        # Добавляем подробный лог о сохраненных настройках
+        logger.debug(f"Настройки сохранены: Яндекс.Маркет {self.yandex_width_input.text()}x{self.yandex_height_input.text()} мм, DPI: {self.yandex_dpi_input.text()}")
+        logger.debug(f"Настройки сохранены: Ozon {self.ozon_width_input.text()}x{self.ozon_height_input.text()} мм, DPI: {self.ozon_dpi_input.text()}")
+        
+    def load_settings(self):
+        """Загрузка настроек из файла"""
+        try:
+            # Загружаем настройки для Яндекс.Маркет
+            if self.settings.contains("yandex/width"):
+                self.yandex_width_input.setText(self.settings.value("yandex/width"))
+            if self.settings.contains("yandex/height"):
+                self.yandex_height_input.setText(self.settings.value("yandex/height"))
+            if self.settings.contains("yandex/dpi"):
+                self.yandex_dpi_input.setText(self.settings.value("yandex/dpi"))
+            
+            # Загружаем настройки для Ozon
+            if self.settings.contains("ozon/width"):
+                self.ozon_width_input.setText(self.settings.value("ozon/width"))
+            if self.settings.contains("ozon/height"):
+                self.ozon_height_input.setText(self.settings.value("ozon/height"))
+            if self.settings.contains("ozon/dpi"):
+                self.ozon_dpi_input.setText(self.settings.value("ozon/dpi"))
+            
+            # Добавляем подробный лог о загруженных настройках
+            logger.debug(f"Настройки загружены: Яндекс.Маркет {self.yandex_width_input.text()}x{self.yandex_height_input.text()} мм, DPI: {self.yandex_dpi_input.text()}")
+            logger.debug(f"Настройки загружены: Ozon {self.ozon_width_input.text()}x{self.ozon_height_input.text()} мм, DPI: {self.ozon_dpi_input.text()}")
+            
+            # Принудительно устанавливаем размеры этикеток на 42x59 мм
+            self.yandex_width_input.setText("59")
+            self.yandex_height_input.setText("40")
+            self.ozon_width_input.setText("59")
+            self.ozon_height_input.setText("42")
+            
+            logger.debug("Размеры этикеток принудительно установлены на 42x59 мм")
+        except Exception as e:
+            logger.error(f"Ошибка при загрузке настроек: {str(e)}")
+            # Используем значения по умолчанию
+        
+    def load_yandex_pdf(self):
+        """Загрузка PDF файла для Яндекс.Маркет"""
+        try:
+            file_path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Выберите PDF файл",
+                "",
+                "PDF Files (*.pdf)"
+            )
+            
+            if file_path:
+                # Загружаем PDF
+                self.yandex_pdf_handler.load_pdf(file_path)
+                
+                # Обновляем метку с именем файла
+                self.yandex_pdf_label.setText(f"PDF: {os.path.basename(file_path)}")
+                self.yandex_pdf_label.setStyleSheet("color: black; font-style: normal;")
+                
+                # Обновляем список страниц
+                self.yandex_page_select.clear()
+                for i in range(len(self.yandex_pdf_handler.pages)):
+                    self.yandex_page_select.addItem(f"Страница {i + 1}")
+                
+                # Активируем кнопку печати
+                self.yandex_print_button.setEnabled(True)
+                
+                # Показываем первую страницу
+                if self.yandex_page_select.count() > 0:
+                    self.yandex_page_select.setCurrentIndex(0)
+                
+                QMessageBox.information(self, "Успех", "PDF файл успешно загружен")
+                
+        except Exception as e:
+            logger.error(f"Ошибка при загрузке PDF: {str(e)}", exc_info=True)
+            QMessageBox.critical(self, "Ошибка", str(e))
+            
+    def on_yandex_page_changed(self, index):
+        """Обработчик изменения выбранной страницы для Яндекс.Маркет"""
+        try:
+            if index >= 0 and self.yandex_pdf_handler.pages:
+                # Получаем страницу
+                page = self.yandex_pdf_handler.pages[index]
+                
+                # Поворачиваем изображение
+                page = page.rotate(90, expand=True)
+                
+                # Получаем пользовательские настройки
+                try:
+                    width_mm = float(self.yandex_width_input.text())
+                    height_mm = float(self.yandex_height_input.text())
+                    dpi = float(self.yandex_dpi_input.text())
+                except ValueError:
+                    # Если не удалось преобразовать в число, используем значения по умолчанию
+                    width_mm, height_mm = 59, 40
+                    dpi = 207
+                    logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию")
+                
+                # Масштабируем изображение до размера этикетки
+                scale_factor = 1.1  # Увеличиваем масштаб для лучшего отображения
+                width_dots = int(width_mm * dpi / 25.4 * scale_factor)
+                height_dots = int(height_mm * dpi / 25.4 * scale_factor)
+                page = page.resize((width_dots, height_dots), Image.Resampling.LANCZOS)
+                
+                # Сохраняем во временный файл для предпросмотра
+                with tempfile.NamedTemporaryFile(suffix='.png', delete=False) as tmp_file:
+                    page.save(tmp_file.name)
+                
+                # Загружаем изображение в QPixmap
+                pixmap = QPixmap(tmp_file.name)
+                scaled_pixmap = pixmap.scaled(
+                    self.yandex_preview.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio
+                )
+                self.yandex_preview.setPixmap(scaled_pixmap)
+                
+                # Очищаем ссылки на pixmap и удаляем временный файл
+                pixmap = None
+                scaled_pixmap = None
+                try:
+                    os.unlink(tmp_file.name)
+                except Exception as e:
+                    logger.warning(f"Не удалось удалить временный файл: {e}")
+                    
+        except Exception as e:
+            logger.error(f"Ошибка при обновлении предпросмотра: {str(e)}", exc_info=True)
+            
+    def on_wb_page_changed(self, index):
+        """Обработчик изменения выбранной страницы для Wildberries"""
+        try:
+            if index >= 0 and self.wb_pdf_handler.pages:
+                # Получаем страницу
+                page = self.wb_pdf_handler.pages[index]
+                
+                # Поворачиваем изображение
+                page = page.rotate(-90, expand=True)
+                
+                # Получаем пользовательские настройки
+                try:
+                    width_mm = float(self.wb_width_input.text())
+                    height_mm = float(self.wb_height_input.text())
+                    dpi = float(self.wb_dpi_input.text())
+                except ValueError:
+                    # Если не удалось преобразовать в число, используем значения по умолчанию
+                    width_mm, height_mm = 59, 40
+                    dpi = 207
+                    logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию")
+                
+                # Масштабируем изображение до точного размера этикетки
+                scale_factor = 1.0  # Используем точный масштаб
+                width_dots = int(width_mm * dpi / 25.4 * scale_factor)
+                height_dots = int(height_mm * dpi / 25.4 * scale_factor)
+                page = page.resize((width_dots, height_dots), Image.Resampling.LANCZOS)
+                
+                # Сохраняем во временный файл для предпросмотра
+                with tempfile.NamedTemporaryFile(suffix='.png', delete=False) as tmp_file:
+                    page.save(tmp_file.name)
+                
+                # Загружаем изображение в QPixmap
+                pixmap = QPixmap(tmp_file.name)
+                scaled_pixmap = pixmap.scaled(
+                    self.wb_preview.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio
+                )
+                self.wb_preview.setPixmap(scaled_pixmap)
+                
+                # Очищаем ссылки на pixmap и удаляем временный файл
+                pixmap = None
+                scaled_pixmap = None
+                try:
+                    os.unlink(tmp_file.name)
+                except Exception as e:
+                    logger.warning(f"Не удалось удалить временный файл: {e}")
+                    
+        except Exception as e:
+            logger.error(f"Ошибка при обновлении предпросмотра: {str(e)}", exc_info=True)
+            
+    def print_yandex_page(self):
+        """Печать выбранной страницы"""
+        try:
+            if not self.printer:
+                QMessageBox.warning(self, "Предупреждение", "Выберите принтер")
+                return
+                
+            # Получаем индекс выбранной страницы
+            index = self.yandex_page_select.currentIndex()
+            if index < 0:
+                return
+                
+            # Получаем и обрабатываем страницу
+            page = self.yandex_pdf_handler.pages[index]
+            
+            # Поворачиваем изображение
+            page = page.rotate(90, expand=True)
+            
+            # Получаем пользовательские настройки
+            try:
+                width_mm = float(self.yandex_width_input.text())
+                height_mm = float(self.yandex_height_input.text())
+                dpi = float(self.yandex_dpi_input.text())
+            except ValueError:
+                # Если не удалось преобразовать в число, используем значения по умолчанию
+                width_mm, height_mm = 59, 40
+                dpi = 207
+                logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию")
+            
+            # Масштабируем изображение до точного размера этикетки
+            scale_factor = 1.0  # Используем точный масштаб
+            width_dots = int(width_mm * dpi / 25.4 * scale_factor)
+            height_dots = int(height_mm * dpi / 25.4 * scale_factor)
+            page = page.resize((width_dots, height_dots), Image.Resampling.LANCZOS)
+            
+            # Конвертируем изображение в графические данные
+            image_data = convert_image_to_zpl(page)
+            
+            # Формируем ZPL команды для печати с минимальными полями
+            # Рассчитываем ширину и длину в точках
+            width_dots_zpl = int(width_mm * dpi / 25.4)
+            height_dots_zpl = int(height_mm * dpi / 25.4)
+            
+            # Используем точные размеры этикетки 42x59 мм
+            # Без масштабирования, чтобы сохранить точные пропорции
+            
+            # Логируем для отладки
+            logger.debug(f"Размеры для Яндекс.Маркет: {width_mm}x{height_mm} мм, DPI: {dpi}")
+            logger.debug(f"Размеры в точках для ZPL: {width_dots_zpl}x{height_dots_zpl}")
+            logger.debug(f"Фактический размер изображения: {page.width}x{page.height} пикселей")
+            
+            zpl_prefix = (
+                "^XA"          # Начало формата
+                "^PR8,8,8"     # Скорость печати
+                "^LH0,0"       # Начало координат без смещения
+                f"^PW{width_dots_zpl}"  # Ширина печати на основе пользовательских настроек
+                f"^LL{height_dots_zpl}"  # Длина этикетки на основе пользовательских настроек
+                "^LS0"         # Без левого сдвига
+                "^PO0"         # Ориентация портретная
+                "^MNY"         # Носитель без промежутков
+                "^MTD"         # Тип носителя - прямая термопечать
+                "^PMN"         # Зеркальная печать выключена
+                "^FO0,0"      # Позиция объекта без отступов
+            )
+            zpl_suffix = "^XZ"  # Конец формата
+            
+            # Собираем полную ZPL команду
+            printer_data = (zpl_prefix + image_data.decode('utf-8') + zpl_suffix).encode('utf-8')
+            
+            # Печатаем
+            self.printer.print_label(printer_data, is_raw_image=False)
+            
+            QMessageBox.information(self, "Успех", "Этикетка отправлена на печать")
+            
+        except Exception as e:
+            logger.error(f"Ошибка при печати: {str(e)}", exc_info=True)
+            QMessageBox.critical(self, "Ошибка", str(e))
         
     def on_znd_input_changed(self, text):
-        """Обработчик изменения текста в поле ввода"""
+        """Обработчик изменения текста в поле ввода для Ozon"""
         # Если уже идет поиск, игнорируем
         if self.is_searching:
             return
@@ -89,6 +530,28 @@ class MainWindow(QMainWindow):
         if len(text.strip()) >= 13:  # Достаточная длина для штрих-кода
             # Запускаем таймер (небольшая задержка для уверенности, что сканирование завершено)
             self.search_timer.start(100)  # 100 мс задержка
+            
+    def on_yandex_znd_input_changed(self, text):
+        """Обработчик изменения текста в поле ввода для Яндекс.Маркет"""
+        # Если уже идет поиск, игнорируем
+        if self.is_searching:
+            return
+            
+        # Проверяем длину введенного текста
+        if len(text.strip()) >= 13:  # Достаточная длина для штрих-кода
+            # Запускаем таймер (небольшая задержка для уверенности, что сканирование завершено)
+            self.yandex_search_timer.start(100)  # 100 мс задержка
+            
+    def on_wb_znd_input_changed(self, text):
+        """Обработчик изменения текста в поле ввода для Wildberries"""
+        # Если уже идет поиск, игнорируем
+        if self.is_searching:
+            return
+            
+        # Проверяем длину введенного текста
+        if len(text.strip()) >= 13:  # Достаточная длина для штрих-кода
+            # Запускаем таймер (небольшая задержка для уверенности, что сканирование завершено)
+            self.wb_search_timer.start(100)  # 100 мс задержка
         
     def setup_ui(self):
         """
@@ -100,9 +563,17 @@ class MainWindow(QMainWindow):
         
         # Создаем главный layout
         main_layout = QVBoxLayout(central_widget)
+        main_layout.setContentsMargins(10, 10, 10, 10)
+        main_layout.setSpacing(10)
+        
+        # Создаем панель выбора принтера (общая для всех вкладок)
+        printer_panel = self.create_printer_panel()
+        main_layout.addWidget(printer_panel)
         
         # Создаем вкладки
         self.tab_widget = QTabWidget()
+        self.tab_widget.setTabPosition(QTabWidget.TabPosition.North)
+        self.tab_widget.setDocumentMode(True)
         main_layout.addWidget(self.tab_widget)
         
         # Создаем вкладку OZON
@@ -116,32 +587,435 @@ class MainWindow(QMainWindow):
         # Добавляем вкладку OZON
         self.tab_widget.addTab(ozon_tab, "OZON")
         
-        # Создаем заглушки для других маркетплейсов
+        # Создаем вкладку Wildberries
         wb_tab = QWidget()
         wb_layout = QVBoxLayout(wb_tab)
-        wb_label = QLabel("Функционал Wildberries в разработке")
-        wb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        wb_layout.addWidget(wb_label)
+        
+        # Группа управления файлами
+        wb_files_group = QGroupBox("Управление файлами Wildberries")
+        wb_files_layout = QVBoxLayout()
+        
+        # Кнопки загрузки в одну строку
+        wb_buttons_layout = QHBoxLayout()
+        
+        # Кнопка загрузки PDF
+        wb_pdf_button = QPushButton("Загрузить PDF")
+        wb_pdf_button.setMinimumWidth(150)
+        wb_pdf_button.clicked.connect(self.load_wb_pdf)
+        wb_buttons_layout.addWidget(wb_pdf_button)
+        
+        # Кнопка загрузки Excel
+        wb_excel_button = QPushButton("Загрузить Excel")
+        wb_excel_button.setMinimumWidth(150)
+        wb_excel_button.clicked.connect(self.load_wb_excel)
+        wb_buttons_layout.addWidget(wb_excel_button)
+        
+        wb_buttons_layout.addStretch()
+        wb_files_layout.addLayout(wb_buttons_layout)
+        
+        # Информация о файлах
+        file_info_layout = QGridLayout()
+        file_info_layout.addWidget(QLabel("PDF:"), 0, 0)
+        self.wb_pdf_label = QLabel(self.current_wb_pdf_path)
+        self.wb_pdf_label.setStyleSheet("color: gray; font-style: italic;")
+        file_info_layout.addWidget(self.wb_pdf_label, 0, 1)
+        
+        file_info_layout.addWidget(QLabel("Excel:"), 1, 0)
+        self.wb_excel_label = QLabel(self.current_wb_excel_path)
+        self.wb_excel_label.setStyleSheet("color: gray; font-style: italic;")
+        file_info_layout.addWidget(self.wb_excel_label, 1, 1)
+        
+        wb_files_layout.addLayout(file_info_layout)
+        wb_files_group.setLayout(wb_files_layout)
+        wb_layout.addWidget(wb_files_group)
+        
+        # Группа сканирования и поиска
+        wb_scan_group = QGroupBox("Сканирование и поиск")
+        wb_scan_layout = QVBoxLayout()
+        
+        # Поле для сканирования
+        wb_scan_input_layout = QHBoxLayout()
+        wb_scan_input_layout.addWidget(QLabel("Номер ЗНД:"))
+        self.wb_znd_input = QLineEdit()
+        self.wb_znd_input.setPlaceholderText("Отсканируйте штрих-код...")
+        self.wb_znd_input.setMinimumWidth(250)
+        self.wb_znd_input.textChanged.connect(self.on_wb_znd_input_changed)
+        wb_scan_input_layout.addWidget(self.wb_znd_input)
+        
+        # Индикатор загрузки и статус
+        self.wb_loading_label = QLabel()
+        self.wb_loading_movie = QMovie("loading.gif")
+        self.wb_loading_label.setMovie(self.wb_loading_movie)
+        self.wb_loading_label.setFixedSize(24, 24)  # Фиксированный размер для анимации
+        self.wb_loading_label.hide()
+        wb_scan_input_layout.addWidget(self.wb_loading_label)
+        
+        # Статус процесса
+        self.wb_status_label = QLabel()
+        self.wb_status_label.setStyleSheet("font-weight: bold; color: #3498db;")
+        self.wb_status_label.hide()
+        wb_scan_input_layout.addWidget(self.wb_status_label)
+        
+        self.wb_find_button = QPushButton("Найти и напечатать")
+        self.wb_find_button.setMinimumWidth(180)
+        self.wb_find_button.clicked.connect(self.find_and_print)
+        wb_scan_input_layout.addWidget(self.wb_find_button)
+        
+        wb_scan_layout.addLayout(wb_scan_input_layout)
+        
+        # Добавляем пояснение
+        hint_label = QLabel("Совет: Отсканируйте штрих-код ЗНД для автоматического поиска и печати этикетки")
+        hint_label.setStyleSheet("color: #666666; font-style: italic;")
+        wb_scan_layout.addWidget(hint_label)
+        
+        wb_scan_group.setLayout(wb_scan_layout)
+        wb_layout.addWidget(wb_scan_group)
+        
+        # Таймер для задержки автопоиска
+        self.wb_search_timer = QTimer()
+        self.wb_search_timer.setSingleShot(True)
+        self.wb_search_timer.timeout.connect(self.find_and_print)
+        
+        # Настройки размеров и DPI
+        wb_settings_group = QGroupBox("Настройки этикетки")
+        wb_settings_layout = QGridLayout()
+        
+        # Заголовки
+        wb_settings_layout.addWidget(QLabel("Параметр"), 0, 0)
+        wb_settings_layout.addWidget(QLabel("Значение"), 0, 1)
+        wb_settings_layout.addWidget(QLabel("Описание"), 0, 2)
+        
+        # Ширина
+        wb_settings_layout.addWidget(QLabel("Ширина (мм):"), 1, 0)
+        self.wb_width_input = QLineEdit("59")
+        self.wb_width_input.setMaximumWidth(80)
+        self.wb_width_input.textChanged.connect(self.save_settings)
+        wb_settings_layout.addWidget(self.wb_width_input, 1, 1)
+        wb_settings_layout.addWidget(QLabel("Ширина этикетки в миллиметрах"), 1, 2)
+        
+        # Высота
+        wb_settings_layout.addWidget(QLabel("Высота (мм):"), 2, 0)
+        self.wb_height_input = QLineEdit("40")
+        self.wb_height_input.setMaximumWidth(80)
+        self.wb_height_input.textChanged.connect(self.save_settings)
+        wb_settings_layout.addWidget(self.wb_height_input, 2, 1)
+        wb_settings_layout.addWidget(QLabel("Высота этикетки в миллиметрах"), 2, 2)
+        
+        # DPI
+        wb_settings_layout.addWidget(QLabel("DPI:"), 3, 0)
+        self.wb_dpi_input = QLineEdit("207")
+        self.wb_dpi_input.setMaximumWidth(80)
+        self.wb_dpi_input.textChanged.connect(self.save_settings)
+        wb_settings_layout.addWidget(self.wb_dpi_input, 3, 1)
+        wb_settings_layout.addWidget(QLabel("Разрешение печати (точек на дюйм)"), 3, 2)
+        
+        # Растягиваем последний столбец
+        wb_settings_layout.setColumnStretch(2, 1)
+        
+        wb_settings_group.setLayout(wb_settings_layout)
+        wb_layout.addWidget(wb_settings_group)
+        
+        # Группа предпросмотра и печати
+        wb_preview_group = QGroupBox("Предпросмотр и печать")
+        wb_preview_layout = QVBoxLayout()
+        
+        # Список страниц и кнопка печати
+        pages_layout = QHBoxLayout()
+        pages_layout.addWidget(QLabel("Страница:"))
+        self.wb_page_select = QComboBox()
+        self.wb_page_select.currentIndexChanged.connect(self.on_wb_page_changed)
+        pages_layout.addWidget(self.wb_page_select)
+        
+        # Кнопка печати
+        self.wb_print_button = QPushButton("Напечатать")
+        self.wb_print_button.setMinimumWidth(150)
+        self.wb_print_button.clicked.connect(self.print_wb_page)
+        self.wb_print_button.setEnabled(False)
+        pages_layout.addWidget(self.wb_print_button)
+        pages_layout.addStretch()
+        
+        wb_preview_layout.addLayout(pages_layout)
+        
+        # Добавляем информацию о текущем заказе
+        info_layout = QHBoxLayout()
+        info_layout.addWidget(QLabel("Текущий ЗНД:"))
+        self.wb_current_znd_label = QLabel("-")
+        self.wb_current_znd_label.setStyleSheet("font-weight: bold;")
+        info_layout.addWidget(self.wb_current_znd_label)
+        
+        info_layout.addWidget(QLabel("Номер Wildberries:"))
+        self.wb_current_order_label = QLabel("-")
+        self.wb_current_order_label.setStyleSheet("font-weight: bold;")
+        info_layout.addWidget(self.wb_current_order_label)
+        
+        info_layout.addStretch()
+        wb_preview_layout.addLayout(info_layout)
+        
+        # Область предпросмотра
+        preview_frame = QFrame()
+        preview_frame.setFrameShape(QFrame.Shape.StyledPanel)
+        preview_frame.setStyleSheet("background-color: white; border: 2px solid #dddddd; border-radius: 5px;")
+        preview_frame_layout = QVBoxLayout(preview_frame)
+        
+        self.wb_preview = QLabel()
+        self.wb_preview.setMinimumSize(400, 300)
+        self.wb_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.wb_preview.setStyleSheet("border: none; background-color: white; padding: 10px;")
+        preview_frame_layout.addWidget(self.wb_preview)
+        
+        wb_preview_layout.addWidget(preview_frame)
+        
+        # Добавляем статус печати
+        status_layout = QHBoxLayout()
+        status_layout.addWidget(QLabel("Статус:"))
+        self.wb_print_status = QLabel("Готов к печати")
+        self.wb_print_status.setStyleSheet("color: green; font-weight: bold;")
+        status_layout.addWidget(self.wb_print_status)
+        status_layout.addStretch()
+        wb_preview_layout.addLayout(status_layout)
+        
+        wb_preview_group.setLayout(wb_preview_layout)
+        wb_layout.addWidget(wb_preview_group)
+        
         self.tab_widget.addTab(wb_tab, "Wildberries")
         
+        # Создаем вкладку Яндекс.Маркет
         yandex_tab = QWidget()
         yandex_layout = QVBoxLayout(yandex_tab)
-        yandex_label = QLabel("Функционал Яндекс.Маркет в разработке")
-        yandex_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        yandex_layout.addWidget(yandex_label)
+        
+        # Группа управления файлами
+        yandex_files_group = QGroupBox("Управление файлами Яндекс.Маркет")
+        yandex_files_layout = QVBoxLayout()
+        
+        # Кнопки загрузки в одну строку
+        yandex_buttons_layout = QHBoxLayout()
+        
+        # Кнопка загрузки PDF
+        yandex_pdf_button = QPushButton("Загрузить PDF")
+        yandex_pdf_button.setMinimumWidth(150)
+        yandex_pdf_button.clicked.connect(self.load_yandex_pdf)
+        yandex_buttons_layout.addWidget(yandex_pdf_button)
+        
+        # Кнопка загрузки Excel
+        yandex_excel_button = QPushButton("Загрузить Excel")
+        yandex_excel_button.setMinimumWidth(150)
+        yandex_excel_button.clicked.connect(self.load_yandex_excel)
+        yandex_buttons_layout.addWidget(yandex_excel_button)
+        
+        yandex_buttons_layout.addStretch()
+        yandex_files_layout.addLayout(yandex_buttons_layout)
+        
+        # Информация о файлах
+        file_info_layout = QGridLayout()
+        file_info_layout.addWidget(QLabel("PDF:"), 0, 0)
+        self.yandex_pdf_label = QLabel(self.current_yandex_pdf_path)
+        self.yandex_pdf_label.setStyleSheet("color: gray; font-style: italic;")
+        file_info_layout.addWidget(self.yandex_pdf_label, 0, 1)
+        
+        file_info_layout.addWidget(QLabel("Excel:"), 1, 0)
+        self.yandex_excel_label = QLabel(self.current_yandex_excel_path)
+        self.yandex_excel_label.setStyleSheet("color: gray; font-style: italic;")
+        file_info_layout.addWidget(self.yandex_excel_label, 1, 1)
+        
+        yandex_files_layout.addLayout(file_info_layout)
+        yandex_files_group.setLayout(yandex_files_layout)
+        yandex_layout.addWidget(yandex_files_group)
+        
+        # Группа сканирования и поиска
+        yandex_scan_group = QGroupBox("Сканирование и поиск")
+        yandex_scan_layout = QVBoxLayout()
+        
+        # Поле для сканирования
+        yandex_scan_input_layout = QHBoxLayout()
+        yandex_scan_input_layout.addWidget(QLabel("Номер ЗНД:"))
+        self.yandex_znd_input = QLineEdit()
+        self.yandex_znd_input.setPlaceholderText("Отсканируйте штрих-код...")
+        self.yandex_znd_input.setMinimumWidth(250)
+        self.yandex_znd_input.textChanged.connect(self.on_yandex_znd_input_changed)
+        yandex_scan_input_layout.addWidget(self.yandex_znd_input)
+        
+        # Индикатор загрузки и статус
+        self.yandex_loading_label = QLabel()
+        self.yandex_loading_movie = QMovie("loading.gif")
+        self.yandex_loading_label.setMovie(self.yandex_loading_movie)
+        self.yandex_loading_label.setFixedSize(24, 24)  # Фиксированный размер для анимации
+        self.yandex_loading_label.hide()
+        yandex_scan_input_layout.addWidget(self.yandex_loading_label)
+        
+        # Статус процесса
+        self.yandex_status_label = QLabel()
+        self.yandex_status_label.setStyleSheet("font-weight: bold; color: #3498db;")
+        self.yandex_status_label.hide()
+        yandex_scan_input_layout.addWidget(self.yandex_status_label)
+        
+        self.yandex_find_button = QPushButton("Найти и напечатать")
+        self.yandex_find_button.setMinimumWidth(180)
+        self.yandex_find_button.clicked.connect(self.find_and_print_yandex)
+        yandex_scan_input_layout.addWidget(self.yandex_find_button)
+        
+        yandex_scan_layout.addLayout(yandex_scan_input_layout)
+        
+        # Добавляем пояснение
+        hint_label = QLabel("Совет: Отсканируйте штрих-код ЗНД для автоматического поиска и печати этикетки")
+        hint_label.setStyleSheet("color: #666666; font-style: italic;")
+        yandex_scan_layout.addWidget(hint_label)
+        
+        yandex_scan_group.setLayout(yandex_scan_layout)
+        yandex_layout.addWidget(yandex_scan_group)
+        
+        # Таймер для задержки автопоиска
+        self.yandex_search_timer = QTimer()
+        self.yandex_search_timer.setSingleShot(True)
+        self.yandex_search_timer.timeout.connect(self.find_and_print_yandex)
+        
+        # Настройки размеров и DPI
+        yandex_settings_group = QGroupBox("Настройки этикетки")
+        yandex_settings_layout = QGridLayout()
+        
+        # Заголовки
+        yandex_settings_layout.addWidget(QLabel("Параметр"), 0, 0)
+        yandex_settings_layout.addWidget(QLabel("Значение"), 0, 1)
+        yandex_settings_layout.addWidget(QLabel("Описание"), 0, 2)
+        
+        # Ширина
+        yandex_settings_layout.addWidget(QLabel("Ширина (мм):"), 1, 0)
+        self.yandex_width_input = QLineEdit("59")
+        self.yandex_width_input.setMaximumWidth(80)
+        self.yandex_width_input.textChanged.connect(self.save_settings)
+        yandex_settings_layout.addWidget(self.yandex_width_input, 1, 1)
+        yandex_settings_layout.addWidget(QLabel("Ширина этикетки в миллиметрах"), 1, 2)
+        
+        # Высота
+        yandex_settings_layout.addWidget(QLabel("Высота (мм):"), 2, 0)
+        self.yandex_height_input = QLineEdit("40")
+        self.yandex_height_input.setMaximumWidth(80)
+        self.yandex_height_input.textChanged.connect(self.save_settings)
+        yandex_settings_layout.addWidget(self.yandex_height_input, 2, 1)
+        yandex_settings_layout.addWidget(QLabel("Высота этикетки в миллиметрах"), 2, 2)
+        
+        # DPI
+        yandex_settings_layout.addWidget(QLabel("DPI:"), 3, 0)
+        self.yandex_dpi_input = QLineEdit("207")
+        self.yandex_dpi_input.setMaximumWidth(80)
+        self.yandex_dpi_input.textChanged.connect(self.save_settings)
+        yandex_settings_layout.addWidget(self.yandex_dpi_input, 3, 1)
+        yandex_settings_layout.addWidget(QLabel("Разрешение печати (точек на дюйм)"), 3, 2)
+        
+        # Растягиваем последний столбец
+        yandex_settings_layout.setColumnStretch(2, 1)
+        
+        yandex_settings_group.setLayout(yandex_settings_layout)
+        yandex_layout.addWidget(yandex_settings_group)
+        
+        # Группа предпросмотра и печати
+        yandex_preview_group = QGroupBox("Предпросмотр и печать")
+        yandex_preview_layout = QVBoxLayout()
+        
+        # Список страниц и кнопка печати
+        pages_layout = QHBoxLayout()
+        pages_layout.addWidget(QLabel("Страница:"))
+        self.yandex_page_select = QComboBox()
+        self.yandex_page_select.currentIndexChanged.connect(self.on_yandex_page_changed)
+        pages_layout.addWidget(self.yandex_page_select)
+        
+        # Кнопка печати
+        self.yandex_print_button = QPushButton("Напечатать")
+        self.yandex_print_button.setMinimumWidth(150)
+        self.yandex_print_button.clicked.connect(self.print_yandex_page)
+        self.yandex_print_button.setEnabled(False)
+        pages_layout.addWidget(self.yandex_print_button)
+        pages_layout.addStretch()
+        
+        yandex_preview_layout.addLayout(pages_layout)
+        
+        # Добавляем информацию о текущем заказе
+        info_layout = QHBoxLayout()
+        info_layout.addWidget(QLabel("Текущий ЗНД:"))
+        self.yandex_current_znd_label = QLabel("-")
+        self.yandex_current_znd_label.setStyleSheet("font-weight: bold;")
+        info_layout.addWidget(self.yandex_current_znd_label)
+        
+        info_layout.addWidget(QLabel("Номер заказа:"))
+        self.yandex_current_order_label = QLabel("-")
+        self.yandex_current_order_label.setStyleSheet("font-weight: bold;")
+        info_layout.addWidget(self.yandex_current_order_label)
+        
+        info_layout.addStretch()
+        yandex_preview_layout.addLayout(info_layout)
+        
+        # Область предпросмотра
+        preview_frame = QFrame()
+        preview_frame.setFrameShape(QFrame.Shape.StyledPanel)
+        preview_frame.setStyleSheet("background-color: white; border: 2px solid #dddddd; border-radius: 5px;")
+        preview_frame_layout = QVBoxLayout(preview_frame)
+        
+        self.yandex_preview = QLabel()
+        self.yandex_preview.setMinimumSize(400, 300)
+        self.yandex_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.yandex_preview.setStyleSheet("border: none; background-color: white; padding: 10px;")
+        preview_frame_layout.addWidget(self.yandex_preview)
+        
+        yandex_preview_layout.addWidget(preview_frame)
+        
+        # Добавляем статус печати
+        status_layout = QHBoxLayout()
+        status_layout.addWidget(QLabel("Статус:"))
+        self.yandex_print_status = QLabel("Готов к печати")
+        self.yandex_print_status.setStyleSheet("color: green; font-weight: bold;")
+        status_layout.addWidget(self.yandex_print_status)
+        status_layout.addStretch()
+        yandex_preview_layout.addLayout(status_layout)
+        
+        yandex_preview_group.setLayout(yandex_preview_layout)
+        yandex_layout.addWidget(yandex_preview_group)
+        
         self.tab_widget.addTab(yandex_tab, "Яндекс.Маркет")
+        
+    def create_printer_panel(self):
+        """
+        Создание панели управления принтером (общая для всех вкладок)
+        """
+        printer_group = QGroupBox("Управление принтером")
+        printer_layout = QHBoxLayout()
+        
+        # Выбор принтера
+        printer_select_layout = QHBoxLayout()
+        printer_select_layout.addWidget(QLabel("Принтер:"))
+        self.printer_select = QComboBox()
+        self.printer_select.setMinimumWidth(250)
+        self.printer_select.currentTextChanged.connect(self.on_printer_changed)
+        printer_select_layout.addWidget(self.printer_select)
+        
+        # Кнопка обновления списка принтеров
+        refresh_button = QPushButton("Обновить")
+        refresh_button.setMaximumWidth(100)
+        refresh_button.clicked.connect(self.update_printer_list)
+        printer_select_layout.addWidget(refresh_button)
+        
+        printer_layout.addLayout(printer_select_layout, 2)  # Вес 2
+        
+        # Статус принтера
+        status_layout = QHBoxLayout()
+        status_layout.addWidget(QLabel("Статус:"))
+        self.printer_status = QLabel("Не подключен")
+        self.printer_status.setStyleSheet("padding: 5px; font-weight: bold; color: #cc0000;")
+        status_layout.addWidget(self.printer_status)
+        status_layout.addStretch()
+        
+        printer_layout.addLayout(status_layout, 1)  # Вес 1
+        
+        printer_group.setLayout(printer_layout)
+        return printer_group
         
     def create_control_panel(self):
         """
-        Создание панели управления
+        Создание панели управления для Ozon
         """
-        control_group = QGroupBox("Управление печатью")
+        control_group = QGroupBox("Управление печатью Ozon")
         main_layout = QVBoxLayout()
+        main_layout.setSpacing(15)
         
-        # Верхняя панель с файлами и принтером
-        top_panel = QHBoxLayout()
-        
-        # Левая часть - файлы
+        # Файлы
         files_group = QGroupBox("Загруженные файлы")
         files_layout = QVBoxLayout()
         
@@ -158,48 +1032,27 @@ class MainWindow(QMainWindow):
         load_excel_button.clicked.connect(self.load_excel)
         buttons_layout.addWidget(load_excel_button)
         
+        buttons_layout.addStretch()
         files_layout.addLayout(buttons_layout)
         
         # Информация о файлах
+        file_info_layout = QGridLayout()
+        file_info_layout.addWidget(QLabel("PDF:"), 0, 0)
         self.pdf_label = QLabel(self.current_pdf_path)
-        self.pdf_label.setStyleSheet("color: gray; font-style: italic; padding: 5px;")
-        files_layout.addWidget(self.pdf_label)
+        self.pdf_label.setStyleSheet("color: gray; font-style: italic;")
+        file_info_layout.addWidget(self.pdf_label, 0, 1)
         
+        file_info_layout.addWidget(QLabel("Excel:"), 1, 0)
         self.excel_label = QLabel(self.current_excel_path)
-        self.excel_label.setStyleSheet("color: gray; font-style: italic; padding: 5px;")
-        files_layout.addWidget(self.excel_label)
+        self.excel_label.setStyleSheet("color: gray; font-style: italic;")
+        file_info_layout.addWidget(self.excel_label, 1, 1)
         
+        files_layout.addLayout(file_info_layout)
         files_group.setLayout(files_layout)
-        top_panel.addWidget(files_group)
+        main_layout.addWidget(files_group)
         
-        # Правая часть - принтер
-        printer_group = QGroupBox("Принтер")
-        printer_layout = QVBoxLayout()
-        
-        # Выбор принтера
-        printer_select_layout = QHBoxLayout()
-        printer_select_layout.addWidget(QLabel("Принтер:"))
-        self.printer_select = QComboBox()
-        self.printer_select.setMinimumWidth(200)
-        self.printer_select.currentTextChanged.connect(self.on_printer_changed)
-        printer_select_layout.addWidget(self.printer_select)
-        printer_layout.addLayout(printer_select_layout)
-        
-        # Статус принтера
-        self.printer_status = QLabel("Статус принтера: Не подключен")
-        self.printer_status.setStyleSheet("padding: 5px;")
-        printer_layout.addWidget(self.printer_status)
-        
-        printer_group.setLayout(printer_layout)
-        top_panel.addWidget(printer_group)
-        
-        main_layout.addLayout(top_panel)
-        
-        # Центральная часть - сканирование и предпросмотр
-        central_layout = QHBoxLayout()
-        
-        # Левая часть - сканирование
-        scan_group = QGroupBox("Сканирование")
+        # Сканирование
+        scan_group = QGroupBox("Сканирование и поиск")
         scan_layout = QVBoxLayout()
         
         # Поле для сканирования
@@ -207,37 +1060,119 @@ class MainWindow(QMainWindow):
         scan_input_layout.addWidget(QLabel("Номер ЗНД:"))
         self.znd_input = QLineEdit()
         self.znd_input.setPlaceholderText("Отсканируйте штрих-код...")
-        self.znd_input.setMinimumWidth(200)
+        self.znd_input.setMinimumWidth(250)
         self.znd_input.textChanged.connect(self.on_znd_input_changed)
         scan_input_layout.addWidget(self.znd_input)
         
-        # Индикатор загрузки и кнопка
+        # Индикатор загрузки и статус
         self.loading_label = QLabel()
         self.loading_movie = QMovie("loading.gif")
         self.loading_label.setMovie(self.loading_movie)
+        self.loading_label.setFixedSize(24, 24)  # Фиксированный размер для анимации
         self.loading_label.hide()
         scan_input_layout.addWidget(self.loading_label)
         
+        # Статус процесса
+        self.status_label = QLabel()
+        self.status_label.setStyleSheet("font-weight: bold; color: #3498db;")
+        self.status_label.hide()
+        scan_input_layout.addWidget(self.status_label)
+        
         self.find_button = QPushButton("Найти и напечатать")
-        self.find_button.setMinimumWidth(150)
+        self.find_button.setMinimumWidth(180)
         self.find_button.clicked.connect(self.find_and_print)
         scan_input_layout.addWidget(self.find_button)
         
         scan_layout.addLayout(scan_input_layout)
-        scan_group.setLayout(scan_layout)
-        central_layout.addWidget(scan_group)
         
-        main_layout.addLayout(central_layout)
+        # Добавляем пояснение
+        hint_label = QLabel("Совет: Отсканируйте штрих-код ЗНД для автоматического поиска и печати этикетки")
+        hint_label.setStyleSheet("color: #666666; font-style: italic;")
+        scan_layout.addWidget(hint_label)
+        
+        scan_group.setLayout(scan_layout)
+        main_layout.addWidget(scan_group)
+        
+        # Настройки размеров и DPI
+        settings_group = QGroupBox("Настройки этикетки")
+        settings_layout = QGridLayout()
+        
+        # Заголовки
+        settings_layout.addWidget(QLabel("Параметр"), 0, 0)
+        settings_layout.addWidget(QLabel("Значение"), 0, 1)
+        settings_layout.addWidget(QLabel("Описание"), 0, 2)
+        
+        # Ширина
+        settings_layout.addWidget(QLabel("Ширина (мм):"), 1, 0)
+        self.ozon_width_input = QLineEdit("59")
+        self.ozon_width_input.setMaximumWidth(80)
+        self.ozon_width_input.textChanged.connect(self.save_settings)
+        settings_layout.addWidget(self.ozon_width_input, 1, 1)
+        settings_layout.addWidget(QLabel("Ширина этикетки в миллиметрах"), 1, 2)
+        
+        # Высота
+        settings_layout.addWidget(QLabel("Высота (мм):"), 2, 0)
+        self.ozon_height_input = QLineEdit("42")
+        self.ozon_height_input.setMaximumWidth(80)
+        self.ozon_height_input.textChanged.connect(self.save_settings)
+        settings_layout.addWidget(self.ozon_height_input, 2, 1)
+        settings_layout.addWidget(QLabel("Высота этикетки в миллиметрах"), 2, 2)
+        
+        # DPI
+        settings_layout.addWidget(QLabel("DPI:"), 3, 0)
+        self.ozon_dpi_input = QLineEdit("207")
+        self.ozon_dpi_input.setMaximumWidth(80)
+        self.ozon_dpi_input.textChanged.connect(self.save_settings)
+        settings_layout.addWidget(self.ozon_dpi_input, 3, 1)
+        settings_layout.addWidget(QLabel("Разрешение печати (точек на дюйм)"), 3, 2)
+        
+        # Растягиваем последний столбец
+        settings_layout.setColumnStretch(2, 1)
+        
+        settings_group.setLayout(settings_layout)
+        main_layout.addWidget(settings_group)
         
         # Предпросмотр
         preview_group = QGroupBox("Предпросмотр этикетки")
         preview_layout = QVBoxLayout()
         
+        # Добавляем информацию о текущем заказе
+        info_layout = QHBoxLayout()
+        info_layout.addWidget(QLabel("Текущий ЗНД:"))
+        self.current_znd_label = QLabel("-")
+        self.current_znd_label.setStyleSheet("font-weight: bold;")
+        info_layout.addWidget(self.current_znd_label)
+        
+        info_layout.addWidget(QLabel("Номер заказа:"))
+        self.current_order_label = QLabel("-")
+        self.current_order_label.setStyleSheet("font-weight: bold;")
+        info_layout.addWidget(self.current_order_label)
+        
+        info_layout.addStretch()
+        preview_layout.addLayout(info_layout)
+        
+        # Область предпросмотра
+        preview_frame = QFrame()
+        preview_frame.setFrameShape(QFrame.Shape.StyledPanel)
+        preview_frame.setStyleSheet("background-color: white; border: 2px solid #dddddd; border-radius: 5px;")
+        preview_frame_layout = QVBoxLayout(preview_frame)
+        
         self.preview_area = QLabel()
         self.preview_area.setMinimumSize(400, 300)
         self.preview_area.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_area.setStyleSheet("border: 1px solid #cccccc; background-color: white; padding: 10px;")
-        preview_layout.addWidget(self.preview_area)
+        self.preview_area.setStyleSheet("border: none; background-color: white; padding: 10px;")
+        preview_frame_layout.addWidget(self.preview_area)
+        
+        preview_layout.addWidget(preview_frame)
+        
+        # Добавляем статус печати
+        status_layout = QHBoxLayout()
+        status_layout.addWidget(QLabel("Статус:"))
+        self.print_status = QLabel("Готов к печати")
+        self.print_status.setStyleSheet("color: green; font-weight: bold;")
+        status_layout.addWidget(self.print_status)
+        status_layout.addStretch()
+        preview_layout.addLayout(status_layout)
         
         preview_group.setLayout(preview_layout)
         main_layout.addWidget(preview_group)
@@ -296,7 +1231,7 @@ class MainWindow(QMainWindow):
     
     def load_excel(self):
         """
-        Загрузка Excel файла
+        Загрузка Excel файла для Ozon
         """
         try:
             file_path, _ = QFileDialog.getOpenFileName(
@@ -312,6 +1247,94 @@ class MainWindow(QMainWindow):
                 self.excel_label.setText(f"Excel: {self.current_excel_path}")
                 self.excel_label.setStyleSheet("color: black; font-style: normal;")
                 QMessageBox.information(self, "Успех", "Excel файл успешно загружен")
+                
+        except Exception as e:
+            QMessageBox.critical(self, "Ошибка", str(e))
+            
+    def load_yandex_excel(self):
+        """
+        Загрузка Excel файла для Яндекс.Маркет
+        """
+        try:
+            file_path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Выберите Excel файл для Яндекс.Маркет",
+                "",
+                "Excel Files (*.xlsx *.xls)"
+            )
+            
+            if file_path:
+                # Настраиваем колонки для Яндекс.Маркет
+                self.yandex_excel_handler.znd_column = "номер ЗНД"
+                self.yandex_excel_handler.order_column = "Номер заказа ЯндексМаркет"
+                
+                self.yandex_excel_handler.load_excel(file_path)
+                self.current_yandex_excel_path = os.path.basename(file_path)
+                self.yandex_excel_label.setText(f"Excel: {self.current_yandex_excel_path}")
+                self.yandex_excel_label.setStyleSheet("color: black; font-style: normal;")
+                QMessageBox.information(self, "Успех", "Excel файл для Яндекс.Маркет успешно загружен")
+                
+        except Exception as e:
+            QMessageBox.critical(self, "Ошибка", str(e))
+            
+    def load_wb_pdf(self):
+        """Загрузка PDF файла для Wildberries"""
+        try:
+            file_path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Выберите PDF файл для Wildberries",
+                "",
+                "PDF Files (*.pdf)"
+            )
+            
+            if file_path:
+                # Загружаем PDF
+                self.wb_pdf_handler.load_pdf(file_path)
+                
+                # Обновляем метку с именем файла
+                self.wb_pdf_label.setText(f"PDF: {os.path.basename(file_path)}")
+                self.wb_pdf_label.setStyleSheet("color: black; font-style: normal;")
+                
+                # Обновляем список страниц
+                self.wb_page_select.clear()
+                for i in range(len(self.wb_pdf_handler.pages)):
+                    self.wb_page_select.addItem(f"Страница {i + 1}")
+                
+                # Активируем кнопку печати
+                self.wb_print_button.setEnabled(True)
+                
+                # Показываем первую страницу
+                if self.wb_page_select.count() > 0:
+                    self.wb_page_select.setCurrentIndex(0)
+                
+                QMessageBox.information(self, "Успех", "PDF файл успешно загружен")
+                
+        except Exception as e:
+            logger.error(f"Ошибка при загрузке PDF: {str(e)}", exc_info=True)
+            QMessageBox.critical(self, "Ошибка", str(e))
+            
+    def load_wb_excel(self):
+        """
+        Загрузка Excel файла для Wildberries
+        """
+        try:
+            file_path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Выберите Excel файл для Wildberries",
+                "",
+                "Excel Files (*.xlsx *.xls)"
+            )
+            
+            if file_path:
+                # Настраиваем колонки для Wildberries
+                self.wb_excel_handler.znd_column = "ЗНД"
+                self.wb_excel_handler.order_column = "Номер Wildberries"
+                
+                self.wb_excel_handler.load_excel(file_path)
+                self.current_wb_excel_path = os.path.basename(file_path)
+                self.wb_excel_label.setText(f"Excel: {self.current_wb_excel_path}")
+                self.wb_excel_label.setStyleSheet("color: black; font-style: normal;")
+                QMessageBox.information(self, "Успех", "Excel файл для Wildberries успешно загружен")
                 
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", str(e))
@@ -401,7 +1424,17 @@ class MainWindow(QMainWindow):
             self.show_loading()
             
             # Получаем номер ЗНД и обрабатываем его
-            raw_input = self.znd_input.text().strip()
+            # Определяем, какая вкладка активна
+            current_tab_index = self.tab_widget.currentIndex()
+            
+            # Выбираем соответствующее поле ввода в зависимости от активной вкладки
+            if current_tab_index == 1:  # Вкладка Wildberries (индекс 1)
+                raw_input = self.wb_znd_input.text().strip()
+            elif current_tab_index == 2:  # Вкладка Яндекс.Маркет (индекс 2)
+                raw_input = self.yandex_znd_input.text().strip()
+            else:  # Вкладка OZON (индекс 0) или любая другая
+                raw_input = self.znd_input.text().strip()
+                
             if not raw_input:
                 QMessageBox.warning(self, "Предупреждение", "Введите номер ЗНД")
                 self.hide_loading()
@@ -421,19 +1454,104 @@ class MainWindow(QMainWindow):
                 
             logger.info(f"Поиск этикетки для ЗНД: {znd_number}")
             
-            # Получаем номер заказа из Excel
-            order_number = self.excel_handler.find_order_number(znd_number)
-            logger.info(f"Найден номер заказа: {order_number}")
+            # Определяем, какие обработчики использовать в зависимости от активной вкладки
+            current_tab_index = self.tab_widget.currentIndex()
             
-            # Ищем страницу с этим номером заказа в PDF
-            page_num = self.pdf_handler.find_fbs_code_page(order_number)
+            if current_tab_index == 1:  # Вкладка Wildberries
+                # Проверяем, загружен ли Excel файл
+                if self.wb_excel_handler.df is None:
+                    QMessageBox.warning(self, "Предупреждение", "Excel файл Wildberries не загружен. Пожалуйста, загрузите файл.")
+                    self.hide_loading()
+                    return
+                    
+                # Проверяем, загружен ли PDF файл
+                if not self.wb_pdf_handler.pages:
+                    QMessageBox.warning(self, "Предупреждение", "PDF файл Wildberries не загружен. Пожалуйста, загрузите файл.")
+                    self.hide_loading()
+                    return
+                    
+                # Получаем номер заказа из Excel
+                order_number = self.wb_excel_handler.find_order_number(znd_number)
+                logger.info(f"Найден номер заказа Wildberries: {order_number}")
+                
+                # Разбираем номер заказа на префикс и суффикс для дополнительной проверки
+                prefix, suffix = self.wb_excel_handler.get_order_parts(order_number)
+                if prefix and suffix:
+                    logger.info(f"Разобран номер заказа: префикс {prefix}, суффикс {suffix}")
+                
+                # Обновляем статус на сканирование QR-кода
+                self.show_loading(is_wb=True, status_type="qr_scanning")
+                
+                # Ищем страницу с этим номером заказа в PDF, передаем также номер ЗНД для дополнительной проверки
+                page_num = self.wb_pdf_handler.find_wb_code_page(order_number, znd_number)
+                
+                # Обновляем статус на обработку изображения
+                self.show_loading(is_wb=True, status_type="processing")
+                
+            elif current_tab_index == 2:  # Вкладка Яндекс.Маркет
+                # Проверяем, загружен ли Excel файл
+                if self.yandex_excel_handler.df is None:
+                    QMessageBox.warning(self, "Предупреждение", "Excel файл Яндекс.Маркет не загружен. Пожалуйста, загрузите файл.")
+                    self.hide_loading()
+                    return
+                    
+                # Проверяем, загружен ли PDF файл
+                if not self.yandex_pdf_handler.pages:
+                    QMessageBox.warning(self, "Предупреждение", "PDF файл Яндекс.Маркет не загружен. Пожалуйста, загрузите файл.")
+                    self.hide_loading()
+                    return
+                    
+                # Получаем номер заказа из Excel
+                order_number = self.yandex_excel_handler.find_order_number(znd_number)
+                logger.info(f"Найден номер заказа Яндекс.Маркет: {order_number}")
+                
+                # Обновляем статус на поиск этикетки
+                self.show_loading(is_yandex=True, status_type="searching")
+                
+                # Ищем страницу с этим номером заказа в PDF
+                page_num = self.yandex_pdf_handler.find_fbs_code_page(order_number)
+                
+                # Обновляем статус на обработку изображения
+                self.show_loading(is_yandex=True, status_type="processing")
+                
+            else:  # Вкладка OZON (индекс 0) или любая другая
+                # Проверяем, загружен ли Excel файл
+                if self.excel_handler.df is None:
+                    QMessageBox.warning(self, "Предупреждение", "Excel файл OZON не загружен. Пожалуйста, загрузите файл.")
+                    self.hide_loading()
+                    return
+                    
+                # Проверяем, загружен ли PDF файл
+                if not self.pdf_handler.pages:
+                    QMessageBox.warning(self, "Предупреждение", "PDF файл OZON не загружен. Пожалуйста, загрузите файл.")
+                    self.hide_loading()
+                    return
+                    
+                # Получаем номер заказа из Excel
+                order_number = self.excel_handler.find_order_number(znd_number)
+                logger.info(f"Найден номер заказа OZON: {order_number}")
+                
+                # Обновляем статус на поиск этикетки
+                self.show_loading(status_type="searching")
+                
+                # Ищем страницу с этим номером заказа в PDF
+                page_num = self.pdf_handler.find_fbs_code_page(order_number)
+                
+                # Обновляем статус на обработку изображения
+                self.show_loading(status_type="processing")
+            
             if page_num == -1:
                 raise ValueError(f"Этикетка с номером заказа {order_number} не найдена в PDF")
                 
             logger.info(f"Найдена страница {page_num + 1}")
             
-            # Получаем страницу и печатаем её
-            page = self.pdf_handler.pages[page_num]
+            # Получаем страницу и печатаем её в зависимости от активной вкладки
+            if current_tab_index == 1:  # Вкладка Wildberries
+                page = self.wb_pdf_handler.pages[page_num]
+            elif current_tab_index == 2:  # Вкладка Яндекс.Маркет
+                page = self.yandex_pdf_handler.pages[page_num]
+            else:  # Вкладка OZON
+                page = self.pdf_handler.pages[page_num]
             
             # Предварительная обработка изображения
             # Увеличиваем контраст
@@ -445,13 +1563,22 @@ class MainWindow(QMainWindow):
             page = enhancer.enhance(2.0)
             
             # Поворачиваем изображение на 90 градусов против часовой стрелки
-            page = page.rotate(90, expand=True)
+            page = page.rotate(0, expand=True)
             logger.debug("Изображение повернуто на 90 градусов")
             
-            # Масштабируем изображение до размера этикетки
-            dpi = 207
-            height_mm, width_mm = 59, 50  # размер этикетки
-            scale_factor = 1
+            # Получаем пользовательские настройки
+            try:
+                width_mm = float(self.ozon_width_input.text())
+                height_mm = float(self.ozon_height_input.text())
+                dpi = float(self.ozon_dpi_input.text())
+            except ValueError:
+                # Если не удалось преобразовать в число, используем значения по умолчанию
+                width_mm, height_mm = 42, 59
+                dpi = 207
+                logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию")
+            
+            # Масштабируем изображение до точного размера этикетки
+            scale_factor = 1.0  # Используем точный масштаб
             width_dots = int(width_mm * dpi / 25.4 * scale_factor)
             height_dots = int(height_mm * dpi / 25.4 * scale_factor)
             logger.debug(f"Размер этикетки в точках: {width_dots}x{height_dots}")
@@ -485,10 +1612,50 @@ class MainWindow(QMainWindow):
             page.save(debug_image_path)
             logger.debug(f"Сохранено обработанное изображение: {debug_image_path}")
             
-            # Конвертируем изображение в формат ZPL
+            # Обновляем статус на печать
+            if current_tab_index == 1:  # Вкладка Wildberries
+                self.show_loading(is_wb=True, status_type="printing")
+            elif current_tab_index == 2:  # Вкладка Яндекс.Маркет
+                self.show_loading(is_yandex=True, status_type="printing")
+            else:  # Вкладка OZON
+                self.show_loading(status_type="printing")
+                
+            # Конвертируем изображение в графические данные
             logger.info("Конвертируем изображение в формат ZPL")
-            printer_data = convert_image_to_zpl(page)
-            logger.debug(f"Получены ZPL данные размером {len(printer_data)} байт")
+            image_data = convert_image_to_zpl(page)
+            logger.debug(f"Получены ZPL данные размером {len(image_data)} байт")
+
+            # Рассчитываем ширину и длину в точках для ZPL
+            width_dots_zpl = int(width_mm * dpi / 25.4)
+            height_dots_zpl = int(height_mm * dpi / 25.4)
+            
+            # Используем точные размеры этикетки 42x59 мм
+            # Без масштабирования, чтобы сохранить точные пропорции
+            
+            # Логируем для отладки
+            logger.debug(f"Размеры для Ozon: {width_mm}x{height_mm} мм, DPI: {dpi}")
+            logger.debug(f"Размеры в точках для ZPL: {width_dots_zpl}x{height_dots_zpl}")
+            logger.debug(f"Фактический размер изображения: {page.width}x{page.height} пикселей")
+            
+            
+            zpl_prefix = (
+                "^XA"  # Начало формата
+                "^PR8,8,8"  # Скорость печати
+                f"^PW{width_dots_zpl}"  # Ширина печати на основе пользовательских настроек
+                f"^LL{height_dots_zpl}"  # Длина этикетки на основе пользовательских настроек
+                "^LT0"  # Верхний отступ = 0
+                "^LS0"  # Без левого сдвига
+                "^LH0,0"  # Начало координат без смещения вправо
+                "^PO0"  # Ориентация портретная
+                "^MNY"  # Носитель — этикетки с зазором
+                "^MTD"  # Прямая термопечать
+                "^PMN"  # Зеркальная печать выкл
+                "^FO0,0"  # Позиция первого объекта без отступов
+            )
+            zpl_suffix = "^XZ"
+
+            # Собираем полную ZPL команду
+            printer_data = (zpl_prefix + image_data.decode('utf-8') + zpl_suffix).encode('utf-8')
             
             # Сохраняем данные для отладки
             with open("debug_printer_data.bin", "wb") as f:
@@ -503,11 +1670,267 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Успех", "Этикетка отправлена на печать")
             
             # Очищаем поле ввода после успешной печати
-            self.znd_input.clear()
+            # Определяем, какая вкладка активна
+            current_tab_index = self.tab_widget.currentIndex()
+            
+            # Очищаем соответствующее поле ввода
+            if current_tab_index == 1:  # Вкладка Wildberries
+                self.wb_znd_input.clear()
+            elif current_tab_index == 2:  # Вкладка Яндекс.Маркет
+                self.yandex_znd_input.clear()
+            else:  # Вкладка OZON
+                self.znd_input.clear()
             
         except Exception as e:
             logger.error(f"Ошибка при поиске и печати: {str(e)}", exc_info=True)
             QMessageBox.critical(self, "Ошибка", str(e))
+            # В случае ошибки показываем статус ошибки
+            if self.is_searching:
+                self.hide_loading(status_type="error")
+        else:
+            # Если всё прошло успешно, показываем статус успеха
+            if self.is_searching:
+                self.hide_loading(status_type="success")
+        finally:
+            # Сбрасываем флаг поиска, если он ещё активен
+            self.is_searching = False
+            self.is_qr_scanning = False
+            
+    def print_wb_page(self):
+        """Печать выбранной страницы Wildberries"""
+        try:
+            if not self.printer:
+                QMessageBox.warning(self, "Предупреждение", "Выберите принтер")
+                return
+                
+            # Получаем индекс выбранной страницы
+            index = self.wb_page_select.currentIndex()
+            if index < 0:
+                return
+                
+            # Получаем и обрабатываем страницу
+            page = self.wb_pdf_handler.pages[index]
+            
+            # Поворачиваем изображение
+            page = page.rotate(0, expand=True)
+            
+            # Получаем пользовательские настройки
+            try:
+                width_mm = float(self.wb_width_input.text())
+                height_mm = float(self.wb_height_input.text())
+                dpi = float(self.wb_dpi_input.text())
+            except ValueError:
+                # Если не удалось преобразовать в число, используем значения по умолчанию
+                width_mm, height_mm = 59, 40
+                dpi = 207
+                logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию")
+            
+            # Масштабируем изображение
+            scale_factor = 1.0
+            width_dots = int(width_mm * dpi / 25.4 * scale_factor)
+            height_dots = int(height_mm * dpi / 25.4 * scale_factor)
+            page = page.resize((width_dots, height_dots), Image.Resampling.LANCZOS)
+            
+            # Конвертируем изображение в графические данные
+            image_data = convert_image_to_zpl(page)
+            
+            # Формируем ZPL команды для печати с минимальными полями
+            # Рассчитываем ширину и длину в точках
+            width_dots_zpl = int(width_mm * dpi / 25.4)
+            height_dots_zpl = int(height_mm * dpi / 25.4)
+            
+            # Используем точные размеры этикетки 59x40 мм
+            # Без масштабирования, чтобы сохранить точные пропорции
+            
+            # Логируем для отладки
+            logger.debug(f"Размеры для Wildberries: {width_mm}x{height_mm} мм, DPI: {dpi}")
+            logger.debug(f"Размеры в точках для ZPL: {width_dots_zpl}x{height_dots_zpl}")
+            logger.debug(f"Фактический размер изображения: {page.width}x{page.height} пикселей")
+            
+            zpl_prefix = (
+                "^XA"          # Начало формата
+                "^PR8,8,8"     # Скорость печати
+                "^LH0,0"       # Начало координат без смещения
+                f"^PW{width_dots_zpl}"  # Ширина печати на основе пользовательских настроек
+                f"^LL{height_dots_zpl}"  # Длина этикетки на основе пользовательских настроек
+                "^LS0"         # Без левого сдвига
+                "^PO0"         # Ориентация портретная
+                "^MNY"         # Носитель без промежутков
+                "^MTD"         # Тип носителя - прямая термопечать
+                "^PMN"         # Зеркальная печать выключена
+                "^FO0,0"      # Позиция объекта без отступов
+            )
+            zpl_suffix = "^XZ"  # Конец формата
+            
+            # Собираем полную ZPL команду
+            printer_data = (zpl_prefix + image_data.decode('utf-8') + zpl_suffix).encode('utf-8')
+            
+            # Печатаем
+            self.printer.print_label(printer_data, is_raw_image=False)
+            
+            QMessageBox.information(self, "Успех", "Этикетка Wildberries отправлена на печать")
+            
+        except Exception as e:
+            logger.error(f"Ошибка при печати: {str(e)}", exc_info=True)
+            QMessageBox.critical(self, "Ошибка", str(e))
+    
+    def find_and_print_yandex(self):
+        """
+        Поиск и печать этикетки по номеру ЗНД для Яндекс.Маркет
+        """
+        try:
+            # Показываем индикатор загрузки
+            self.show_loading(is_yandex=True)
+            
+            # Получаем номер ЗНД и обрабатываем его
+            raw_input = self.yandex_znd_input.text().strip()
+            if not raw_input:
+                QMessageBox.warning(self, "Предупреждение", "Введите номер ЗНД")
+                self.hide_loading(is_yandex=True)
+                return
+            
+            # Извлекаем только цифры из входной строки
+            digits = ''.join(filter(str.isdigit, raw_input))
+            logger.debug(f"Полученные цифры из сканера (Яндекс): {digits}")
+            
+            # Берем последние 8 цифр как номер ЗНД
+            znd_number = digits[-8:] if len(digits) >= 8 else digits
+            logger.debug(f"Извлечен номер ЗНД (Яндекс): {znd_number}")
+            
+            if len(znd_number) != 8:
+                QMessageBox.warning(self, "Предупреждение", "Неверный формат номера ЗНД")
+                self.hide_loading(is_yandex=True)
+                return
+                
+            logger.info(f"Поиск этикетки для ЗНД (Яндекс): {znd_number}")
+            
+            # Получаем номер заказа из Excel
+            order_number = self.yandex_excel_handler.find_order_number(znd_number)
+            logger.info(f"Найден номер заказа Яндекс.Маркет: {order_number}")
+            
+            # Ищем страницу с этим номером заказа в PDF
+            page_num = self.yandex_pdf_handler.find_fbs_code_page(order_number)
+            if page_num == -1:
+                raise ValueError(f"Этикетка с номером заказа {order_number} не найдена в PDF")
+                
+            logger.info(f"Найдена страница {page_num + 1}")
+            
+            # Получаем страницу и печатаем её
+            page = self.yandex_pdf_handler.pages[page_num]
+            
+            # Предварительная обработка изображения
+            # Увеличиваем контраст
+            enhancer = ImageEnhance.Contrast(page)
+            page = enhancer.enhance(2.0)
+            
+            # Увеличиваем резкость
+            enhancer = ImageEnhance.Sharpness(page)
+            page = enhancer.enhance(2.0)
+            
+            # Поворачиваем изображение на 90 градусов против часовой стрелки
+            page = page.rotate(90, expand=True)
+            logger.debug("Изображение повернуто на 90 градусов (Яндекс)")
+            
+            # Получаем пользовательские настройки
+            try:
+                width_mm = float(self.yandex_width_input.text())
+                height_mm = float(self.yandex_height_input.text())
+                dpi = float(self.yandex_dpi_input.text())
+            except ValueError:
+                # Если не удалось преобразовать в число, используем значения по умолчанию
+                width_mm, height_mm = 59, 40
+                dpi = 207
+                logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию (Яндекс)")
+            
+            # Масштабируем изображение до точного размера этикетки
+            scale_factor = 1.0  # Используем точный масштаб
+            width_dots = int(width_mm * dpi / 25.4 * scale_factor)
+            height_dots = int(height_mm * dpi / 25.4 * scale_factor)
+            logger.debug(f"Размер этикетки в точках (Яндекс): {width_dots}x{height_dots}")
+            page = page.resize((width_dots, height_dots), Image.Resampling.LANCZOS)
+            
+            # Показываем предпросмотр
+            # Сохраняем во временный файл для предпросмотра
+            with tempfile.NamedTemporaryFile(suffix='.png', delete=False) as tmp_file:
+                page.save(tmp_file.name)
+            
+            # Загружаем изображение в QPixmap
+            pixmap = QPixmap(tmp_file.name)
+            scaled_pixmap = pixmap.scaled(
+                self.yandex_preview.size(),
+                Qt.AspectRatioMode.KeepAspectRatio
+            )
+            self.yandex_preview.setPixmap(scaled_pixmap)
+            
+            # Очищаем ссылки на pixmap перед удалением файла
+            pixmap = None
+            scaled_pixmap = None
+            
+            try:
+                os.unlink(tmp_file.name)  # Удаляем временный файл
+            except Exception as e:
+                logger.warning(f"Не удалось удалить временный файл {tmp_file.name}: {e}")
+                # Продолжаем выполнение, так как это некритичная ошибка
+            
+            # Сохраняем обработанное изображение для отладки
+            debug_image_path = "debug_yandex_processed.png"
+            page.save(debug_image_path)
+            logger.debug(f"Сохранено обработанное изображение: {debug_image_path}")
+            
+            # Конвертируем изображение в графические данные
+            logger.info("Конвертируем изображение в формат ZPL (Яндекс)")
+            image_data = convert_image_to_zpl(page)
+            logger.debug(f"Получены ZPL данные размером {len(image_data)} байт")
+
+            # Рассчитываем ширину и длину в точках для ZPL
+            width_dots_zpl = int(width_mm * dpi / 25.4)
+            height_dots_zpl = int(height_mm * dpi / 25.4)
+            
+            # Используем точные размеры этикетки 59x40 мм
+            # Без масштабирования, чтобы сохранить точные пропорции
+            
+            # Логируем для отладки
+            logger.debug(f"Размеры для Яндекс.Маркет: {width_mm}x{height_mm} мм, DPI: {dpi}")
+            logger.debug(f"Размеры в точках для ZPL: {width_dots_zpl}x{height_dots_zpl}")
+            logger.debug(f"Фактический размер изображения: {page.width}x{page.height} пикселей")
+            
+            zpl_prefix = (
+                "^XA"  # Начало формата
+                "^PR8,8,8"  # Скорость печати
+                f"^PW{width_dots_zpl}"  # Ширина печати на основе пользовательских настроек
+                f"^LL{height_dots_zpl}"  # Длина этикетки на основе пользовательских настроек
+                "^LT0"  # Верхний отступ = 0
+                "^LS0"  # Без левого сдвига
+                "^LH0,0"  # Начало координат без смещения вправо
+                "^PO0"  # Ориентация портретная
+                "^MNY"  # Носитель — этикетки с зазором
+                "^MTD"  # Прямая термопечать
+                "^PMN"  # Зеркальная печать выкл
+                "^FO0,0"  # Позиция первого объекта без отступов
+            )
+            zpl_suffix = "^XZ"
+
+            # Собираем полную ZPL команду
+            printer_data = (zpl_prefix + image_data.decode('utf-8') + zpl_suffix).encode('utf-8')
+            
+            # Сохраняем данные для отладки
+            with open("debug_yandex_printer_data.bin", "wb") as f:
+                f.write(printer_data)
+            logger.debug("Сохранены данные для печати в debug_yandex_printer_data.bin")
+            
+            # Печатаем этикетку
+            logger.info("Отправляем данные на принтер (Яндекс)")
+            self.printer.print_label(printer_data, is_raw_image=False)
+            
+            logger.info("Печать успешно завершена (Яндекс)")
+            QMessageBox.information(self, "Успех", "Этикетка Яндекс.Маркет отправлена на печать")
+            
+            # Очищаем поле ввода после успешной печати
+            self.yandex_znd_input.clear()
+            
+        except Exception as e:
+            logger.error(f"Ошибка при поиске и печати (Яндекс): {str(e)}", exc_info=True)
+            QMessageBox.critical(self, "Ошибка", str(e))
         finally:
             # В любом случае скрываем индикатор загрузки
-            self.hide_loading()
+            self.hide_loading(is_yandex=True)

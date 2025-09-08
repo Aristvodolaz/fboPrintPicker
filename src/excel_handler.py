@@ -1,5 +1,6 @@
 import pandas as pd
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -78,3 +79,24 @@ class ExcelHandler:
         except Exception as e:
             logger.error(f"Ошибка при поиске номера заказа: {str(e)}")
             raise
+            
+    def get_order_parts(self, order_number: str) -> tuple:
+        """
+        Разделяет номер заказа на префикс и суффикс
+        :param order_number: Полный номер заказа (например, '4122637/8140')
+        :return: Кортеж (префикс, суффикс) или (None, None) если формат неверный
+        """
+        try:
+            # Пытаемся разобрать полный формат XXXXXXX/YYYY
+            match = re.search(r'(\d{7})/(\d{4})$', str(order_number))
+            if match:
+                prefix = match.group(1)
+                suffix = match.group(2)
+                return prefix, suffix
+            else:
+                # Если формат не соответствует ожидаемому, возвращаем None
+                logger.warning(f"Неверный формат номера заказа: {order_number}")
+                return None, None
+        except Exception as e:
+            logger.error(f"Ошибка при разборе номера заказа: {str(e)}")
+            return None, None

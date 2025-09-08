@@ -21,7 +21,7 @@ def convert_image_to_zpl(image: Image.Image) -> bytes:
     """
     Конвертирует PIL Image в формат ZPL для принтера Zebra
     :param image: PIL Image объект
-    :return: bytes с ZPL командами
+    :return: bytes с ZPL командами без начала (^XA) и конца (^XZ) формата
     """
     # Конвертируем в черно-белый режим и инвертируем цвета
     image = image.convert('1')
@@ -48,17 +48,15 @@ def convert_image_to_zpl(image: Image.Image) -> bytes:
     hex_data = ''.join(hex_data)
     logger.debug(f"Размер графических данных: {len(hex_data)} символов")
     
-    # Формируем ZPL команды
+    # Формируем ZPL команды только для графики, без начала и конца формата
     zpl_commands = [
-        "^XA",  # Начало формата
-        "^FO0,0",  # Положение объекта (0,0)
+        # Не указываем позицию объекта, она будет задана в основном коде
         f"~DG000.GRF,{total_bytes},{bytes_per_row},{hex_data}",  # Загрузка графики
         "^XGR:000.GRF,1,1",  # Печать графики, масштаб 1:1
-        "^FS",  # Конец поля
-        "^XZ"  # Конец формата
+        "^FS"  # Конец поля
     ]
     
     zpl_data = '\n'.join(zpl_commands)
-    logger.debug(f"Сгенерированы ZPL команды:\n{zpl_data[:200]}...")
+    logger.debug(f"Сгенерированы ZPL команды для графики:\n{zpl_data[:200]}...")
     
     return zpl_data.encode('utf-8')
