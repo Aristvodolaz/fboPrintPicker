@@ -38,6 +38,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Печать этикеток")
         self.setMinimumSize(1024, 768)  # Увеличиваем минимальный размер окна
         
+        # Словарь для отслеживания напечатанных этикеток Яндекс.Маркет
+        # Ключ: номер ЗНД, значение: список индексов напечатанных страниц
+        self.yandex_printed_labels = {}
+        
         # Устанавливаем стиль приложения
         self.setStyleSheet("""
             QGroupBox {
@@ -441,6 +445,19 @@ class MainWindow(QMainWindow):
                     
         except Exception as e:
             logger.error(f"Ошибка при обновлении предпросмотра: {str(e)}", exc_info=True)
+            
+    def reset_yandex_tracking(self):
+        """Сбросить отслеживание напечатанных этикеток Яндекс.Маркет"""
+        try:
+            self.yandex_printed_labels = {}
+            logger.info("Отслеживание напечатанных этикеток Яндекс.Маркет сброшено")
+            QMessageBox.information(self, "Успех", "Отслеживание напечатанных этикеток сброшено")
+            self.yandex_current_order_label.setText("-")
+            self.yandex_current_znd_label.setText("-")
+            self.yandex_labels_status.setText("-")
+        except Exception as e:
+            logger.error(f"Ошибка при сбросе отслеживания: {str(e)}", exc_info=True)
+            QMessageBox.critical(self, "Ошибка", str(e))
             
     def print_yandex_page(self):
         """Печать выбранной страницы"""
@@ -868,6 +885,12 @@ class MainWindow(QMainWindow):
         self.yandex_search_timer.setSingleShot(True)
         self.yandex_search_timer.timeout.connect(self.find_and_print_yandex)
         
+        # Добавляем кнопку сброса отслеживания напечатанных этикеток
+        self.yandex_reset_button = QPushButton("Сбросить отслеживание")
+        self.yandex_reset_button.setMinimumWidth(180)
+        self.yandex_reset_button.clicked.connect(self.reset_yandex_tracking)
+        yandex_scan_input_layout.addWidget(self.yandex_reset_button)
+        
         # Настройки размеров и DPI
         yandex_settings_group = QGroupBox("Настройки этикетки")
         yandex_settings_layout = QGridLayout()
@@ -939,6 +962,12 @@ class MainWindow(QMainWindow):
         self.yandex_current_order_label = QLabel("-")
         self.yandex_current_order_label.setStyleSheet("font-weight: bold;")
         info_layout.addWidget(self.yandex_current_order_label)
+        
+        # Добавляем информацию о текущей этикетке
+        info_layout.addWidget(QLabel("Статус этикеток:"))
+        self.yandex_labels_status = QLabel("-")
+        self.yandex_labels_status.setStyleSheet("font-weight: bold; color: #3498db;")
+        info_layout.addWidget(self.yandex_labels_status)
         
         info_layout.addStretch()
         yandex_preview_layout.addLayout(info_layout)
@@ -1265,8 +1294,8 @@ class MainWindow(QMainWindow):
             
             if file_path:
                 # Настраиваем колонки для Яндекс.Маркет
-                self.yandex_excel_handler.znd_column = "номер ЗНД"
-                self.yandex_excel_handler.order_column = "Номер заказа ЯндексМаркет"
+                self.yandex_excel_handler.znd_column = "ЗНД"
+                self.yandex_excel_handler.order_column = "Маркировка"
                 
                 self.yandex_excel_handler.load_excel(file_path)
                 self.current_yandex_excel_path = os.path.basename(file_path)
@@ -1328,7 +1357,7 @@ class MainWindow(QMainWindow):
             if file_path:
                 # Настраиваем колонки для Wildberries
                 self.wb_excel_handler.znd_column = "ЗНД"
-                self.wb_excel_handler.order_column = "Номер Wildberries"
+                self.wb_excel_handler.order_column = "Маркировка"
                 
                 self.wb_excel_handler.load_excel(file_path)
                 self.current_wb_excel_path = os.path.basename(file_path)
@@ -1777,6 +1806,7 @@ class MainWindow(QMainWindow):
     def find_and_print_yandex(self):
         """
         Поиск и печать этикетки по номеру ЗНД для Яндекс.Маркет
+        Если для одного ЗНД есть несколько этикеток, печатает следующую непечатанную
         """
         try:
             # Показываем индикатор загрузки
@@ -1808,12 +1838,43 @@ class MainWindow(QMainWindow):
             order_number = self.yandex_excel_handler.find_order_number(znd_number)
             logger.info(f"Найден номер заказа Яндекс.Маркет: {order_number}")
             
-            # Ищем страницу с этим номером заказа в PDF
-            page_num = self.yandex_pdf_handler.find_fbs_code_page(order_number)
-            if page_num == -1:
+            # Проверяем, есть ли у нас уже напечатанные этикетки для этого ЗНД
+            printed_pages = self.yandex_printed_labels.get(znd_number, [])
+            
+            # Сначала ищем все страницы с этим номером заказа
+            all_pages = self.yandex_pdf_handler.find_all_fbs_code_pages(order_number)
+            
+            if not all_pages:
                 raise ValueError(f"Этикетка с номером заказа {order_number} не найдена в PDF")
                 
-            logger.info(f"Найдена страница {page_num + 1}")
+            # Находим страницы, которые еще не были напечатаны
+            unprinted_pages = [page for page in all_pages if page not in printed_pages]
+            
+            # Если все страницы уже напечатаны, начинаем сначала
+            if not unprinted_pages:
+                logger.info(f"Все этикетки для ЗНД {znd_number} уже были напечатаны, начинаем сначала")
+                unprinted_pages = all_pages
+                # Сбрасываем список напечатанных страниц для этого ЗНД
+                self.yandex_printed_labels[znd_number] = []
+                
+            # Берем первую ненапечатанную страницу
+            page_num = unprinted_pages[0]
+            
+            # Добавляем страницу в список напечатанных
+            if znd_number not in self.yandex_printed_labels:
+                self.yandex_printed_labels[znd_number] = []
+            self.yandex_printed_labels[znd_number].append(page_num)
+            
+            # Обновляем информацию о текущей этикетке
+            current_label = len(self.yandex_printed_labels[znd_number])
+            total_labels = len(all_pages)
+            
+            logger.info(f"Найдена страница {page_num + 1} (этикетка {current_label} из {total_labels})")
+            
+            # Обновляем информацию в интерфейсе
+            self.yandex_current_order_label.setText(f"{order_number}")
+            self.yandex_current_znd_label.setText(f"{znd_number}")
+            self.yandex_labels_status.setText(f"Этикетка {current_label} из {total_labels}")
             
             # Получаем страницу и печатаем её
             page = self.yandex_pdf_handler.pages[page_num]

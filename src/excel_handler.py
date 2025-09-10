@@ -10,8 +10,8 @@ class ExcelHandler:
     """
     def __init__(self):
         self.df = None
-        self.znd_column = "номер ЗНД"
-        self.order_column = "номер заказа из ЛК МП "
+        self.znd_column = "ЗНД"
+        self.order_column = "Маркировка"
 
     def load_excel(self, file_path: str):
         """

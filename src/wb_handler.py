@@ -77,7 +77,7 @@ class WildberriesHandler:
                     _, binary = cv2.threshold(gray, 150, 255, cv2.THRESH_BINARY)
                     
                     # Используем OCR без ограничения символов
-                    pil_img = Image.fromarray(binary
+                    pil_img = Image.fromarray(binary)
                     text = pytesseract.image_to_string(pil_img, config='--psm 3 --oem 3')
                     
                     # Если найден текст "WB", пробуем распознать QR-код
