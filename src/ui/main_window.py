@@ -42,6 +42,19 @@ class MainWindow(QMainWindow):
         # Ключ: номер ЗНД, значение: список индексов напечатанных страниц
         self.yandex_printed_labels = {}
         
+        # Счетчики коробов
+        self.ozon_total_boxes = 0  # Общее количество коробов OZON по плану
+        self.ozon_printed_boxes = 0  # Количество напечатанных коробов OZON
+        self.wb_total_boxes = 0  # Общее количество коробов Wildberries по плану
+        self.wb_printed_boxes = 0  # Количество напечатанных коробов Wildberries
+        self.yandex_total_boxes = 0  # Общее количество коробов Яндекс.Маркет по плану
+        self.yandex_printed_boxes = 0  # Количество напечатанных коробов Яндекс.Маркет
+        
+        # Множества для отслеживания уникальных напечатанных ЗНД
+        self.ozon_printed_znd = set()
+        self.wb_printed_znd = set()
+        self.yandex_printed_znd = set()
+        
         # Устанавливаем стиль приложения
         self.setStyleSheet("""
             QGroupBox {
@@ -237,6 +250,8 @@ class MainWindow(QMainWindow):
             
             self.wb_find_button.setEnabled(True)
             self.wb_znd_input.setEnabled(True)
+            # Устанавливаем фокус на поле ввода ЗНД
+            self.wb_znd_input.setFocus()
         elif current_tab_index == 2 or is_yandex:  # Вкладка Яндекс.Маркет
             self.yandex_loading_movie.stop()
             self.yandex_loading_label.hide()
@@ -248,6 +263,8 @@ class MainWindow(QMainWindow):
                 
             self.yandex_find_button.setEnabled(True)
             self.yandex_znd_input.setEnabled(True)
+            # Устанавливаем фокус на поле ввода ЗНД
+            self.yandex_znd_input.setFocus()
         else:  # Вкладка OZON
             self.loading_movie.stop()
             self.loading_label.hide()
@@ -259,6 +276,8 @@ class MainWindow(QMainWindow):
                 
             self.find_button.setEnabled(True)
             self.znd_input.setEnabled(True)
+            # Устанавливаем фокус на поле ввода ЗНД
+            self.znd_input.setFocus()
         
     def save_settings(self):
         """Сохранение настроек в файл"""
@@ -300,12 +319,12 @@ class MainWindow(QMainWindow):
             logger.debug(f"Настройки загружены: Ozon {self.ozon_width_input.text()}x{self.ozon_height_input.text()} мм, DPI: {self.ozon_dpi_input.text()}")
             
             # Принудительно устанавливаем размеры этикеток на 42x59 мм
-            self.yandex_width_input.setText("59")
-            self.yandex_height_input.setText("40")
-            self.ozon_width_input.setText("59")
-            self.ozon_height_input.setText("42")
+            self.yandex_width_input.setText("85")
+            self.yandex_height_input.setText("56")
+            self.ozon_width_input.setText("85")
+            self.ozon_height_input.setText("56")
             
-            logger.debug("Размеры этикеток принудительно установлены на 42x59 мм")
+            logger.debug("Размеры этикеток принудительно установлены на 56x85 мм")
         except Exception as e:
             logger.error(f"Ошибка при загрузке настроек: {str(e)}")
             # Используем значения по умолчанию
@@ -340,7 +359,8 @@ class MainWindow(QMainWindow):
                 if self.yandex_page_select.count() > 0:
                     self.yandex_page_select.setCurrentIndex(0)
                 
-                QMessageBox.information(self, "Успех", "PDF файл успешно загружен")
+                logger.info("PDF файл успешно загружен")
+                self.yandex_znd_input.setFocus()
                 
         except Exception as e:
             logger.error(f"Ошибка при загрузке PDF: {str(e)}", exc_info=True)
@@ -363,7 +383,7 @@ class MainWindow(QMainWindow):
                     dpi = float(self.yandex_dpi_input.text())
                 except ValueError:
                     # Если не удалось преобразовать в число, используем значения по умолчанию
-                    width_mm, height_mm = 59, 40
+                    width_mm, height_mm = 85, 56
                     dpi = 207
                     logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию")
                 
@@ -413,7 +433,7 @@ class MainWindow(QMainWindow):
                     dpi = float(self.wb_dpi_input.text())
                 except ValueError:
                     # Если не удалось преобразовать в число, используем значения по умолчанию
-                    width_mm, height_mm = 59, 40
+                    width_mm, height_mm = 85, 56
                     dpi = 207
                     logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию")
                 
@@ -484,7 +504,7 @@ class MainWindow(QMainWindow):
                 dpi = float(self.yandex_dpi_input.text())
             except ValueError:
                 # Если не удалось преобразовать в число, используем значения по умолчанию
-                width_mm, height_mm = 59, 40
+                width_mm, height_mm = 85, 56
                 dpi = 207
                 logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию")
             
@@ -531,7 +551,10 @@ class MainWindow(QMainWindow):
             # Печатаем
             self.printer.print_label(printer_data, is_raw_image=False)
             
-            QMessageBox.information(self, "Успех", "Этикетка отправлена на печать")
+            logger.info("Этикетка отправлена на печать")
+            
+            # Возвращаем фокус на поле ЗНД
+            self.yandex_znd_input.setFocus()
             
         except Exception as e:
             logger.error(f"Ошибка при печати: {str(e)}", exc_info=True)
@@ -642,6 +665,18 @@ class MainWindow(QMainWindow):
         self.wb_excel_label.setStyleSheet("color: gray; font-style: italic;")
         file_info_layout.addWidget(self.wb_excel_label, 1, 1)
         
+        # Счетчик коробов
+        file_info_layout.addWidget(QLabel("Статистика:"), 2, 0)
+        self.wb_boxes_label = QLabel(f"Коробов: 0/{self.wb_total_boxes}")
+        self.wb_boxes_label.setStyleSheet("color: black; font-weight: bold;")
+        file_info_layout.addWidget(self.wb_boxes_label, 2, 1)
+        
+        # Кнопка сброса счетчика
+        wb_reset_button = QPushButton("Сбросить счетчик")
+        wb_reset_button.setMaximumWidth(150)
+        wb_reset_button.clicked.connect(self.reset_box_counters)
+        file_info_layout.addWidget(wb_reset_button, 2, 2)
+        
         wb_files_layout.addLayout(file_info_layout)
         wb_files_group.setLayout(wb_files_layout)
         wb_layout.addWidget(wb_files_group)
@@ -704,7 +739,7 @@ class MainWindow(QMainWindow):
         
         # Ширина
         wb_settings_layout.addWidget(QLabel("Ширина (мм):"), 1, 0)
-        self.wb_width_input = QLineEdit("59")
+        self.wb_width_input = QLineEdit("85")
         self.wb_width_input.setMaximumWidth(80)
         self.wb_width_input.textChanged.connect(self.save_settings)
         wb_settings_layout.addWidget(self.wb_width_input, 1, 1)
@@ -712,7 +747,7 @@ class MainWindow(QMainWindow):
         
         # Высота
         wb_settings_layout.addWidget(QLabel("Высота (мм):"), 2, 0)
-        self.wb_height_input = QLineEdit("40")
+        self.wb_height_input = QLineEdit("56")
         self.wb_height_input.setMaximumWidth(80)
         self.wb_height_input.textChanged.connect(self.save_settings)
         wb_settings_layout.addWidget(self.wb_height_input, 2, 1)
@@ -834,6 +869,18 @@ class MainWindow(QMainWindow):
         self.yandex_excel_label.setStyleSheet("color: gray; font-style: italic;")
         file_info_layout.addWidget(self.yandex_excel_label, 1, 1)
         
+        # Счетчик коробов
+        file_info_layout.addWidget(QLabel("Статистика:"), 2, 0)
+        self.yandex_boxes_label = QLabel(f"Коробов: 0/{self.yandex_total_boxes}")
+        self.yandex_boxes_label.setStyleSheet("color: black; font-weight: bold;")
+        file_info_layout.addWidget(self.yandex_boxes_label, 2, 1)
+        
+        # Кнопка сброса счетчика
+        yandex_reset_button = QPushButton("Сбросить счетчик")
+        yandex_reset_button.setMaximumWidth(150)
+        yandex_reset_button.clicked.connect(self.reset_box_counters)
+        file_info_layout.addWidget(yandex_reset_button, 2, 2)
+        
         yandex_files_layout.addLayout(file_info_layout)
         yandex_files_group.setLayout(yandex_files_layout)
         yandex_layout.addWidget(yandex_files_group)
@@ -902,7 +949,7 @@ class MainWindow(QMainWindow):
         
         # Ширина
         yandex_settings_layout.addWidget(QLabel("Ширина (мм):"), 1, 0)
-        self.yandex_width_input = QLineEdit("59")
+        self.yandex_width_input = QLineEdit("85")
         self.yandex_width_input.setMaximumWidth(80)
         self.yandex_width_input.textChanged.connect(self.save_settings)
         yandex_settings_layout.addWidget(self.yandex_width_input, 1, 1)
@@ -910,7 +957,7 @@ class MainWindow(QMainWindow):
         
         # Высота
         yandex_settings_layout.addWidget(QLabel("Высота (мм):"), 2, 0)
-        self.yandex_height_input = QLineEdit("40")
+        self.yandex_height_input = QLineEdit("56")
         self.yandex_height_input.setMaximumWidth(80)
         self.yandex_height_input.textChanged.connect(self.save_settings)
         yandex_settings_layout.addWidget(self.yandex_height_input, 2, 1)
@@ -1076,6 +1123,18 @@ class MainWindow(QMainWindow):
         self.excel_label.setStyleSheet("color: gray; font-style: italic;")
         file_info_layout.addWidget(self.excel_label, 1, 1)
         
+        # Счетчик коробов
+        file_info_layout.addWidget(QLabel("Статистика:"), 2, 0)
+        self.ozon_boxes_label = QLabel(f"Коробов: 0/{self.ozon_total_boxes}")
+        self.ozon_boxes_label.setStyleSheet("color: black; font-weight: bold;")
+        file_info_layout.addWidget(self.ozon_boxes_label, 2, 1)
+        
+        # Кнопка сброса счетчика
+        reset_button = QPushButton("Сбросить счетчик")
+        reset_button.setMaximumWidth(150)
+        reset_button.clicked.connect(self.reset_box_counters)
+        file_info_layout.addWidget(reset_button, 2, 2)
+        
         files_layout.addLayout(file_info_layout)
         files_group.setLayout(files_layout)
         main_layout.addWidget(files_group)
@@ -1133,7 +1192,7 @@ class MainWindow(QMainWindow):
         
         # Ширина
         settings_layout.addWidget(QLabel("Ширина (мм):"), 1, 0)
-        self.ozon_width_input = QLineEdit("59")
+        self.ozon_width_input = QLineEdit("85")
         self.ozon_width_input.setMaximumWidth(80)
         self.ozon_width_input.textChanged.connect(self.save_settings)
         settings_layout.addWidget(self.ozon_width_input, 1, 1)
@@ -1141,7 +1200,7 @@ class MainWindow(QMainWindow):
         
         # Высота
         settings_layout.addWidget(QLabel("Высота (мм):"), 2, 0)
-        self.ozon_height_input = QLineEdit("42")
+        self.ozon_height_input = QLineEdit("56")
         self.ozon_height_input.setMaximumWidth(80)
         self.ozon_height_input.textChanged.connect(self.save_settings)
         settings_layout.addWidget(self.ozon_height_input, 2, 1)
@@ -1253,7 +1312,8 @@ class MainWindow(QMainWindow):
                 self.current_pdf_path = os.path.basename(file_path)
                 self.pdf_label.setText(f"PDF: {self.current_pdf_path}")
                 self.pdf_label.setStyleSheet("color: black; font-style: normal;")
-                QMessageBox.information(self, "Успех", "PDF файл успешно загружен")
+                logger.info("PDF файл успешно загружен")
+                self.znd_input.setFocus()
                 
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", str(e))
@@ -1271,11 +1331,21 @@ class MainWindow(QMainWindow):
             )
             
             if file_path:
+                # Настраиваем колонки для OZON
+                self.excel_handler.znd_column = "ЗНД"
+                self.excel_handler.order_column = "Маркировка"
+                self.excel_handler.boxes_column = "Кол-во мест"
+                
                 self.excel_handler.load_excel(file_path)
                 self.current_excel_path = os.path.basename(file_path)
                 self.excel_label.setText(f"Excel: {self.current_excel_path}")
                 self.excel_label.setStyleSheet("color: black; font-style: normal;")
-                QMessageBox.information(self, "Успех", "Excel файл успешно загружен")
+                
+                # Обновляем счетчик общего количества коробов
+                self.update_ozon_total_boxes()
+                
+                logger.info("Excel файл успешно загружен")
+                self.znd_input.setFocus()
                 
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", str(e))
@@ -1296,12 +1366,18 @@ class MainWindow(QMainWindow):
                 # Настраиваем колонки для Яндекс.Маркет
                 self.yandex_excel_handler.znd_column = "ЗНД"
                 self.yandex_excel_handler.order_column = "Маркировка"
+                self.yandex_excel_handler.boxes_column = "Кол-во мест"
                 
                 self.yandex_excel_handler.load_excel(file_path)
                 self.current_yandex_excel_path = os.path.basename(file_path)
                 self.yandex_excel_label.setText(f"Excel: {self.current_yandex_excel_path}")
                 self.yandex_excel_label.setStyleSheet("color: black; font-style: normal;")
-                QMessageBox.information(self, "Успех", "Excel файл для Яндекс.Маркет успешно загружен")
+                
+                # Обновляем счетчик общего количества коробов
+                self.update_yandex_total_boxes()
+                
+                logger.info("Excel файл для Яндекс.Маркет успешно загружен")
+                self.yandex_znd_input.setFocus()
                 
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", str(e))
@@ -1336,7 +1412,8 @@ class MainWindow(QMainWindow):
                 if self.wb_page_select.count() > 0:
                     self.wb_page_select.setCurrentIndex(0)
                 
-                QMessageBox.information(self, "Успех", "PDF файл успешно загружен")
+                logger.info("PDF файл успешно загружен")
+                self.wb_znd_input.setFocus()
                 
         except Exception as e:
             logger.error(f"Ошибка при загрузке PDF: {str(e)}", exc_info=True)
@@ -1358,15 +1435,150 @@ class MainWindow(QMainWindow):
                 # Настраиваем колонки для Wildberries
                 self.wb_excel_handler.znd_column = "ЗНД"
                 self.wb_excel_handler.order_column = "Маркировка"
+                self.wb_excel_handler.boxes_column = "Кол-во мест"
                 
                 self.wb_excel_handler.load_excel(file_path)
                 self.current_wb_excel_path = os.path.basename(file_path)
                 self.wb_excel_label.setText(f"Excel: {self.current_wb_excel_path}")
                 self.wb_excel_label.setStyleSheet("color: black; font-style: normal;")
-                QMessageBox.information(self, "Успех", "Excel файл для Wildberries успешно загружен")
+                
+                # Обновляем счетчик общего количества коробов
+                self.update_wb_total_boxes()
+                
+                logger.info("Excel файл для Wildberries успешно загружен")
+                self.wb_znd_input.setFocus()
                 
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", str(e))
+    
+    def update_ozon_total_boxes(self):
+        """
+        Обновляет счетчик общего количества коробов OZON по плану
+        """
+        try:
+            if self.excel_handler.df is not None:
+                # Получаем общее количество мест из Excel
+                self.ozon_total_boxes = self.excel_handler.get_total_boxes()
+                # Обновляем отображение в интерфейсе
+                self.update_box_counters_display()
+                logger.info(f"Общее количество коробов OZON по плану: {self.ozon_total_boxes}")
+        except Exception as e:
+            logger.error(f"Ошибка при обновлении счетчика коробов OZON: {str(e)}", exc_info=True)
+    
+    def update_wb_total_boxes(self):
+        """
+        Обновляет счетчик общего количества коробов Wildberries по плану
+        """
+        try:
+            if self.wb_excel_handler.df is not None:
+                # Получаем общее количество мест из Excel
+                self.wb_total_boxes = self.wb_excel_handler.get_total_boxes()
+                # Обновляем отображение в интерфейсе
+                self.update_box_counters_display()
+                logger.info(f"Общее количество коробов Wildberries по плану: {self.wb_total_boxes}")
+        except Exception as e:
+            logger.error(f"Ошибка при обновлении счетчика коробов Wildberries: {str(e)}", exc_info=True)
+    
+    def update_yandex_total_boxes(self):
+        """
+        Обновляет счетчик общего количества коробов Яндекс.Маркет по плану
+        """
+        try:
+            if self.yandex_excel_handler.df is not None:
+                # Получаем общее количество мест из Excel
+                self.yandex_total_boxes = self.yandex_excel_handler.get_total_boxes()
+                # Обновляем отображение в интерфейсе
+                self.update_box_counters_display()
+                logger.info(f"Общее количество коробов Яндекс.Маркет по плану: {self.yandex_total_boxes}")
+        except Exception as e:
+            logger.error(f"Ошибка при обновлении счетчика коробов Яндекс.Маркет: {str(e)}", exc_info=True)
+    
+    def update_box_counters_display(self):
+        """
+        Обновляет отображение счетчиков коробов в интерфейсе
+        """
+        try:
+            # Обновляем счетчики для OZON
+            progress_ozon = 0
+            if self.ozon_total_boxes > 0:
+                progress_ozon = int(self.ozon_printed_boxes / self.ozon_total_boxes * 100)
+            self.ozon_boxes_label.setText(f"Коробов: {self.ozon_printed_boxes}/{self.ozon_total_boxes} ({progress_ozon}%)")
+            
+            # Обновляем счетчики для Wildberries
+            progress_wb = 0
+            if self.wb_total_boxes > 0:
+                progress_wb = int(self.wb_printed_boxes / self.wb_total_boxes * 100)
+            self.wb_boxes_label.setText(f"Коробов: {self.wb_printed_boxes}/{self.wb_total_boxes} ({progress_wb}%)")
+            
+            # Обновляем счетчики для Яндекс.Маркет
+            progress_yandex = 0
+            if self.yandex_total_boxes > 0:
+                progress_yandex = int(self.yandex_printed_boxes / self.yandex_total_boxes * 100)
+            self.yandex_boxes_label.setText(f"Коробов: {self.yandex_printed_boxes}/{self.yandex_total_boxes} ({progress_yandex}%)")
+            
+            # Устанавливаем цвета в зависимости от прогресса
+            self.update_counter_colors()
+        except Exception as e:
+            logger.error(f"Ошибка при обновлении отображения счетчиков: {str(e)}", exc_info=True)
+            
+    def update_counter_colors(self):
+        """
+        Обновляет цвета счетчиков в зависимости от прогресса
+        """
+        try:
+            # OZON
+            if self.ozon_total_boxes > 0:
+                progress_ozon = self.ozon_printed_boxes / self.ozon_total_boxes
+                if progress_ozon < 0.5:
+                    self.ozon_boxes_label.setStyleSheet("color: #e74c3c; font-weight: bold;")  # Красный
+                elif progress_ozon < 0.9:
+                    self.ozon_boxes_label.setStyleSheet("color: #f39c12; font-weight: bold;")  # Оранжевый
+                else:
+                    self.ozon_boxes_label.setStyleSheet("color: #2ecc71; font-weight: bold;")  # Зеленый
+            
+            # Wildberries
+            if self.wb_total_boxes > 0:
+                progress_wb = self.wb_printed_boxes / self.wb_total_boxes
+                if progress_wb < 0.5:
+                    self.wb_boxes_label.setStyleSheet("color: #e74c3c; font-weight: bold;")  # Красный
+                elif progress_wb < 0.9:
+                    self.wb_boxes_label.setStyleSheet("color: #f39c12; font-weight: bold;")  # Оранжевый
+                else:
+                    self.wb_boxes_label.setStyleSheet("color: #2ecc71; font-weight: bold;")  # Зеленый
+            
+            # Яндекс.Маркет
+            if self.yandex_total_boxes > 0:
+                progress_yandex = self.yandex_printed_boxes / self.yandex_total_boxes
+                if progress_yandex < 0.5:
+                    self.yandex_boxes_label.setStyleSheet("color: #e74c3c; font-weight: bold;")  # Красный
+                elif progress_yandex < 0.9:
+                    self.yandex_boxes_label.setStyleSheet("color: #f39c12; font-weight: bold;")  # Оранжевый
+                else:
+                    self.yandex_boxes_label.setStyleSheet("color: #2ecc71; font-weight: bold;")  # Зеленый
+        except Exception as e:
+            logger.error(f"Ошибка при обновлении цветов счетчиков: {str(e)}", exc_info=True)
+    
+    def reset_box_counters(self):
+        """
+        Сбрасывает счетчики напечатанных коробов
+        """
+        try:
+            # Сбрасываем счетчики напечатанных коробов
+            self.ozon_printed_boxes = 0
+            self.wb_printed_boxes = 0
+            self.yandex_printed_boxes = 0
+            
+            # Очищаем множества напечатанных ЗНД
+            self.ozon_printed_znd.clear()
+            self.wb_printed_znd.clear()
+            self.yandex_printed_znd.clear()
+            
+            # Обновляем отображение
+            self.update_box_counters_display()
+            
+            logger.info("Счетчики коробов сброшены")
+        except Exception as e:
+            logger.error(f"Ошибка при сбросе счетчиков коробов: {str(e)}", exc_info=True)
     
     def update_printer_list(self):
         """
@@ -1602,7 +1814,7 @@ class MainWindow(QMainWindow):
                 dpi = float(self.ozon_dpi_input.text())
             except ValueError:
                 # Если не удалось преобразовать в число, используем значения по умолчанию
-                width_mm, height_mm = 42, 59
+                width_mm, height_mm = 56, 85
                 dpi = 207
                 logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию")
             
@@ -1696,23 +1908,60 @@ class MainWindow(QMainWindow):
             self.printer.print_label(printer_data, is_raw_image=False)
             
             logger.info("Печать успешно завершена")
-            QMessageBox.information(self, "Успех", "Этикетка отправлена на печать")
+            logger.info("Этикетка отправлена на печать")
             
             # Очищаем поле ввода после успешной печати
             # Определяем, какая вкладка активна
             current_tab_index = self.tab_widget.currentIndex()
             
-            # Очищаем соответствующее поле ввода
+            # Обновляем счетчики напечатанных этикеток
             if current_tab_index == 1:  # Вкладка Wildberries
+                # Добавляем ЗНД в множество напечатанных и обновляем счетчик
+                self.wb_printed_znd.add(znd_number)
+                self.wb_printed_boxes = len(self.wb_printed_znd)
+                self.update_box_counters_display()
+                
+                # Очищаем поле ввода и устанавливаем на него фокус
                 self.wb_znd_input.clear()
+                self.wb_znd_input.setFocus()
             elif current_tab_index == 2:  # Вкладка Яндекс.Маркет
+                # Добавляем ЗНД в множество напечатанных и обновляем счетчик
+                self.yandex_printed_znd.add(znd_number)
+                self.yandex_printed_boxes = len(self.yandex_printed_znd)
+                self.update_box_counters_display()
+                
+                # Очищаем поле ввода и устанавливаем на него фокус
                 self.yandex_znd_input.clear()
+                self.yandex_znd_input.setFocus()
             else:  # Вкладка OZON
+                # Добавляем ЗНД в множество напечатанных и обновляем счетчик
+                self.ozon_printed_znd.add(znd_number)
+                self.ozon_printed_boxes = len(self.ozon_printed_znd)
+                self.update_box_counters_display()
+                
+                # Очищаем поле ввода и устанавливаем на него фокус
                 self.znd_input.clear()
+                self.znd_input.setFocus()
             
         except Exception as e:
             logger.error(f"Ошибка при поиске и печати: {str(e)}", exc_info=True)
+            # Очищаем поле ввода в зависимости от активной вкладки
+            current_tab_index = self.tab_widget.currentIndex()
+            if current_tab_index == 1:  # Вкладка Wildberries
+                self.wb_znd_input.clear()
+                input_field = self.wb_znd_input
+            elif current_tab_index == 2:  # Вкладка Яндекс.Маркет
+                self.yandex_znd_input.clear()
+                input_field = self.yandex_znd_input
+            else:  # Вкладка OZON
+                self.znd_input.clear()
+                input_field = self.znd_input
+                
+            # Показываем сообщение об ошибке
             QMessageBox.critical(self, "Ошибка", str(e))
+            # Устанавливаем фокус с небольшой задержкой
+            QTimer.singleShot(100, lambda: input_field.setFocus())
+            
             # В случае ошибки показываем статус ошибки
             if self.is_searching:
                 self.hide_loading(status_type="error")
@@ -1750,7 +1999,7 @@ class MainWindow(QMainWindow):
                 dpi = float(self.wb_dpi_input.text())
             except ValueError:
                 # Если не удалось преобразовать в число, используем значения по умолчанию
-                width_mm, height_mm = 59, 40
+                width_mm, height_mm = 85, 56
                 dpi = 207
                 logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию")
             
@@ -1797,7 +2046,10 @@ class MainWindow(QMainWindow):
             # Печатаем
             self.printer.print_label(printer_data, is_raw_image=False)
             
-            QMessageBox.information(self, "Успех", "Этикетка Wildberries отправлена на печать")
+            logger.info("Этикетка Wildberries отправлена на печать")
+            
+            # Возвращаем фокус на поле ЗНД
+            self.wb_znd_input.setFocus()
             
         except Exception as e:
             logger.error(f"Ошибка при печати: {str(e)}", exc_info=True)
@@ -1899,7 +2151,7 @@ class MainWindow(QMainWindow):
                 dpi = float(self.yandex_dpi_input.text())
             except ValueError:
                 # Если не удалось преобразовать в число, используем значения по умолчанию
-                width_mm, height_mm = 59, 40
+                width_mm, height_mm = 85, 56
                 dpi = 207
                 logger.warning("Некорректные значения размеров или DPI, используются значения по умолчанию (Яндекс)")
             
@@ -1984,14 +2236,29 @@ class MainWindow(QMainWindow):
             self.printer.print_label(printer_data, is_raw_image=False)
             
             logger.info("Печать успешно завершена (Яндекс)")
-            QMessageBox.information(self, "Успех", "Этикетка Яндекс.Маркет отправлена на печать")
+            logger.info("Этикетка Яндекс.Маркет отправлена на печать")
             
             # Очищаем поле ввода после успешной печати
+            # Добавляем ЗНД в множество напечатанных
+            self.yandex_printed_znd.add(znd_number)
+            
+            # Увеличиваем счетчик напечатанных коробов на 1 при каждой печати
+            # вместо подсчета только уникальных ЗНД
+            self.yandex_printed_boxes += 1
+            logger.info(f"Увеличен счетчик напечатанных коробов Яндекс.Маркет: {self.yandex_printed_boxes}")
+            self.update_box_counters_display()
+            
             self.yandex_znd_input.clear()
+            self.yandex_znd_input.setFocus()
             
         except Exception as e:
             logger.error(f"Ошибка при поиске и печати (Яндекс): {str(e)}", exc_info=True)
+            # При ошибке очищаем поле ввода
+            self.yandex_znd_input.clear()
+            # Показываем сообщение об ошибке
             QMessageBox.critical(self, "Ошибка", str(e))
+            # Устанавливаем фокус с небольшой задержкой
+            QTimer.singleShot(100, lambda: self.yandex_znd_input.setFocus())
         finally:
             # В любом случае скрываем индикатор загрузки
             self.hide_loading(is_yandex=True)

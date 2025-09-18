@@ -1,6 +1,7 @@
 import pandas as pd
 import logging
 import re
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +13,7 @@ class ExcelHandler:
         self.df = None
         self.znd_column = "ЗНД"
         self.order_column = "Маркировка"
+        self.boxes_column = "Кол-во мест"
 
     def load_excel(self, file_path: str):
         """
@@ -31,6 +33,10 @@ class ExcelHandler:
                 raise ValueError(f"Колонка '{self.znd_column}' не найдена в файле")
             if self.order_column not in self.df.columns:
                 raise ValueError(f"Колонка '{self.order_column}' не найдена в файле")
+                
+            # Проверяем наличие колонки "Кол-во мест", но не обязательно
+            if self.boxes_column not in self.df.columns:
+                logger.warning(f"Колонка '{self.boxes_column}' не найдена в файле. Будет использовано количество уникальных ЗНД.")
             
             # Выводим первые несколько строк для отладки
             logger.debug("Первые строки файла:")
@@ -79,6 +85,48 @@ class ExcelHandler:
         except Exception as e:
             logger.error(f"Ошибка при поиске номера заказа: {str(e)}")
             raise
+            
+    def get_total_boxes(self) -> int:
+        """
+        Возвращает общее количество мест (коробов) из колонки "Кол-во мест"
+        Если колонка не найдена, возвращает количество уникальных ЗНД
+        :return: Общее количество мест
+        """
+        try:
+            if self.df is None:
+                raise ValueError("Excel файл не загружен")
+                
+            # Проверяем наличие колонки "Кол-во мест"
+            if self.boxes_column in self.df.columns:
+                # Преобразуем значения в числа, заменяя нечисловые значения на 1
+                try:
+                    # Сначала пробуем преобразовать в числа
+                    boxes_values = pd.to_numeric(self.df[self.boxes_column], errors='coerce')
+                    # Заменяем NaN на 1
+                    boxes_values = boxes_values.fillna(1)
+                    # Заменяем отрицательные значения и 0 на 1
+                    boxes_values = boxes_values.apply(lambda x: 1 if x <= 0 else x)
+                    # Округляем до целых
+                    boxes_values = boxes_values.apply(np.ceil).astype(int)
+                    
+                    total_boxes = int(boxes_values.sum())
+                    logger.info(f"Общее количество мест по колонке '{self.boxes_column}': {total_boxes}")
+                    return total_boxes
+                except Exception as e:
+                    logger.error(f"Ошибка при подсчете мест: {str(e)}")
+                    # В случае ошибки возвращаем количество уникальных ЗНД
+                    unique_znd = len(self.df[self.znd_column].unique())
+                    logger.info(f"Используется количество уникальных ЗНД: {unique_znd}")
+                    return unique_znd
+            else:
+                # Если колонка не найдена, возвращаем количество уникальных ЗНД
+                unique_znd = len(self.df[self.znd_column].unique())
+                logger.info(f"Колонка '{self.boxes_column}' не найдена, используется количество уникальных ЗНД: {unique_znd}")
+                return unique_znd
+                
+        except Exception as e:
+            logger.error(f"Ошибка при подсчете общего количества мест: {str(e)}")
+            return 0
             
     def get_order_parts(self, order_number: str) -> tuple:
         """

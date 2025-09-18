@@ -183,6 +183,9 @@ class PDFHandler:
         else:
             gray = img_np
             
+        # Увеличиваем размер изображения в 2 раза для лучшего распознавания
+        gray = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            
         # Применяем CLAHE для улучшения контраста
         if enhance_contrast:
             clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
@@ -191,8 +194,19 @@ class PDFHandler:
         # Применяем размытие по Гауссу для уменьшения шума
         blurred = cv2.GaussianBlur(gray, (5, 5), 0)
         
-        # Применяем пороговое значение для получения черно-белого изображения
-        _, binary = cv2.threshold(blurred, 128, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        # Применяем адаптивное пороговое значение
+        binary = cv2.adaptiveThreshold(
+            blurred,
+            255,
+            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY,
+            11,  # Размер блока
+            2    # Константа вычитания из среднего
+        )
+        
+        # Применяем морфологические операции для улучшения качества текста
+        kernel = np.ones((1, 1), np.uint8)
+        binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
         
         return binary
 
@@ -248,8 +262,72 @@ class PDFHandler:
             
             # Проверяем разные варианты форматирования
             text_nums_only = "".join(re.findall(r'\d+', text_clean))
+            logger.debug(f"Текст только с цифрами: {text_nums_only}")
+            
+            # Проверяем точное совпадение
             if order_number_clean in text_nums_only:
-                logger.info(f"Найден номер заказа на странице {page_num + 1}")
+                logger.info(f"Найден номер заказа (точное совпадение) на странице {page_num + 1}")
+                return page_num
+                
+            # Проверяем на похожесть с учетом возможных ошибок распознавания
+            if len(text_nums_only) >= len(order_number_clean):
+                # Проверяем каждую возможную позицию в тексте
+                for i in range(len(text_nums_only) - len(order_number_clean) + 1):
+                    substring = text_nums_only[i:i+len(order_number_clean)]
+                    if len(substring) == len(order_number_clean):
+                        differences = 0
+                        matching_prefix_length = 0
+                        matching_digits = 0
+                        
+                        # Считаем различия и совпадения
+                        for j, (a, b) in enumerate(zip(order_number_clean, substring)):
+                            if a == b:
+                                matching_digits += 1
+                                if differences == 0:
+                                    matching_prefix_length += 1
+                            else:
+                                differences += 1
+                                
+                        # Добавляем отладочную информацию
+                        logger.debug(f"Сравнение номеров:")
+                        logger.debug(f"Искомый:   {order_number_clean}")
+                        logger.debug(f"Найденный: {substring}")
+                        logger.debug(f"Совпадающих цифр: {matching_digits}")
+                        logger.debug(f"Различий: {differences}")
+                        logger.debug(f"Длина префикса: {matching_prefix_length}")
+                        
+                        # Принимаем совпадение если:
+                        # 1. Много совпадающих цифр (9+ из 11)
+                        # 2. Или длинный совпадающий префикс (7+ цифр)
+                        # 3. Или мало различий (не более 2) и совпадает начало (4+ цифры)
+                        if (matching_digits >= 9 or 
+                            matching_prefix_length >= 7 or
+                            (differences <= 2 and matching_prefix_length >= 4)):
+                            logger.info(f"Найден номер заказа на странице {page_num + 1}")
+                            logger.info(f"Искомый номер: {order_number_clean}")
+                            logger.info(f"Найденный номер: {substring}")
+                            logger.info(f"Совпадающих цифр: {matching_digits}")
+                            logger.info(f"Совпадающий префикс: {matching_prefix_length} цифр")
+                            logger.info(f"Различия: {differences}")
+                            return page_num
+                
+            # Проверяем на похожесть с учетом возможных пропущенных цифр
+            if abs(len(order_number_clean) - len(text_nums_only)) <= 1:
+                # Находим самую длинную общую подпоследовательность
+                common_length = 0
+                for i in range(min(len(order_number_clean), len(text_nums_only))):
+                    if order_number_clean[i] == text_nums_only[i]:
+                        common_length += 1
+                
+                # Если совпадает большая часть цифр (особенно в начале)
+                if common_length >= 8 and order_number_clean[:6] == text_nums_only[:6]:
+                    logger.info(f"Найден номер заказа (частичное совпадение начала) на странице {page_num + 1}")
+                    logger.info(f"Искомый номер: {order_number_clean}, Найденный номер: {text_nums_only}")
+                    return page_num
+                
+            # Проверяем, содержится ли номер в тексте с возможными разрывами
+            if any(part in text_nums_only for part in re.findall(r'\d{4,}', order_number_clean)):
+                logger.info(f"Найден номер заказа (частичное совпадение) на странице {page_num + 1}")
                 return page_num
                 
             # Проверяем с дефисами
@@ -403,9 +481,55 @@ class PDFHandler:
             # Проверяем разные варианты форматирования
             found = False
             text_nums_only = "".join(re.findall(r'\d+', text_clean))
+            logger.debug(f"Текст только с цифрами: {text_nums_only}")
+            
+            # Проверяем точное совпадение
             if order_number_clean in text_nums_only:
-                logger.info(f"Найден номер заказа на странице {page_num + 1}")
+                logger.info(f"Найден номер заказа (точное совпадение) на странице {page_num + 1}")
                 found = True
+                
+            # Проверяем на похожесть с учетом возможных ошибок распознавания
+            if not found and len(text_nums_only) >= len(order_number_clean):
+                # Проверяем каждую возможную позицию в тексте
+                for i in range(len(text_nums_only) - len(order_number_clean) + 1):
+                    substring = text_nums_only[i:i+len(order_number_clean)]
+                    if len(substring) == len(order_number_clean):
+                        differences = 0
+                        matching_prefix_length = 0
+                        matching_digits = 0
+                        
+                        # Считаем различия и совпадения
+                        for j, (a, b) in enumerate(zip(order_number_clean, substring)):
+                            if a == b:
+                                matching_digits += 1
+                                if differences == 0:
+                                    matching_prefix_length += 1
+                            else:
+                                differences += 1
+                                
+                        # Добавляем отладочную информацию
+                        logger.debug(f"Сравнение номеров:")
+                        logger.debug(f"Искомый:   {order_number_clean}")
+                        logger.debug(f"Найденный: {substring}")
+                        logger.debug(f"Совпадающих цифр: {matching_digits}")
+                        logger.debug(f"Различий: {differences}")
+                        logger.debug(f"Длина префикса: {matching_prefix_length}")
+                        
+                        # Принимаем совпадение если:
+                        # 1. Много совпадающих цифр (9+ из 11)
+                        # 2. Или длинный совпадающий префикс (7+ цифр)
+                        # 3. Или мало различий (не более 2) и совпадает начало (4+ цифры)
+                        if (matching_digits >= 9 or 
+                            matching_prefix_length >= 7 or
+                            (differences <= 2 and matching_prefix_length >= 4)):
+                            logger.info(f"Найден номер заказа на странице {page_num + 1}")
+                            logger.info(f"Искомый номер: {order_number_clean}")
+                            logger.info(f"Найденный номер: {substring}")
+                            logger.info(f"Совпадающих цифр: {matching_digits}")
+                            logger.info(f"Совпадающий префикс: {matching_prefix_length} цифр")
+                            logger.info(f"Различия: {differences}")
+                            found = True
+                            break
                 
             # Проверяем с дефисами
             if not found and len(order_parts) > 1:

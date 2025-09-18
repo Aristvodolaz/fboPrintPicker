@@ -1,0 +1,71 @@
+# -*- mode: python ; coding: utf-8 -*-
+
+block_cipher = None
+
+a = Analysis(
+    ['src/main.py'],
+    pathex=[],
+    binaries=[],
+    datas=[
+        ('icons', 'icons'),
+        ('loading.gif', '.'),
+        ('poppler', 'poppler'),
+        ('tesseract', 'tesseract'),
+    ],
+    hiddenimports=[
+        'PyQt5.QtCore',
+        'PyQt5.QtGui', 
+        'PyQt5.QtWidgets',
+        'PIL',
+        'PIL.Image',
+        'PIL.ImageEnhance',
+        'qrcode',
+        'pandas',
+        'openpyxl',
+        'pdf2image',
+        'pytesseract',
+        'cv2',
+        'numpy',
+        'src.printer.zebra_handler',
+        'src.qr.qr_generator',
+        'src.printer.zpl_templates',
+        'src.pdf_handler',
+        'src.image_converter',
+        'src.excel_handler',
+        'src.wb_handler',
+        'src.poppler_setup',
+    ],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
+    cipher=block_cipher,
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    [],
+    name='FBO_Label_Printer',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    runtime_tmpdir=None,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=None,
+)
