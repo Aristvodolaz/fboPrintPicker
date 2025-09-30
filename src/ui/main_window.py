@@ -567,7 +567,7 @@ class MainWindow(QMainWindow):
             return
             
         # Проверяем длину введенного текста
-        if len(text.strip()) >= 13:  # Достаточная длина для штрих-кода
+        if len(text.strip()) >= 8:  # Достаточная длина для ЗНД (8 символов)
             # Запускаем таймер (небольшая задержка для уверенности, что сканирование завершено)
             self.search_timer.start(100)  # 100 мс задержка
             
@@ -578,7 +578,7 @@ class MainWindow(QMainWindow):
             return
             
         # Проверяем длину введенного текста
-        if len(text.strip()) >= 13:  # Достаточная длина для штрих-кода
+        if len(text.strip()) >= 8:  # Достаточная длина для ЗНД (8 символов)
             # Запускаем таймер (небольшая задержка для уверенности, что сканирование завершено)
             self.yandex_search_timer.start(100)  # 100 мс задержка
             
@@ -589,7 +589,7 @@ class MainWindow(QMainWindow):
             return
             
         # Проверяем длину введенного текста
-        if len(text.strip()) >= 13:  # Достаточная длина для штрих-кода
+        if len(text.strip()) >= 8:  # Достаточная длина для ЗНД (8 символов)
             # Запускаем таймер (небольшая задержка для уверенности, что сканирование завершено)
             self.wb_search_timer.start(100)  # 100 мс задержка
         
@@ -1692,6 +1692,26 @@ class MainWindow(QMainWindow):
             if len(znd_number) != 8:
                 QMessageBox.warning(self, "Предупреждение", "Неверный формат номера ЗНД")
                 return
+                
+            # Проверяем, не была ли уже напечатана этикетка для этого ЗНД
+            if current_tab_index == 1 and znd_number in self.wb_printed_znd:  # Вкладка Wildberries
+                if QMessageBox.question(self, "Предупреждение", 
+                                      f"Этикетка для ЗНД {znd_number} уже была напечатана. Напечатать еще раз?",
+                                      QMessageBox.Yes | QMessageBox.No) == QMessageBox.No:
+                    self.hide_loading()
+                    return
+            elif current_tab_index == 2 and znd_number in self.yandex_printed_znd:  # Вкладка Яндекс.Маркет
+                if QMessageBox.question(self, "Предупреждение", 
+                                      f"Этикетка для ЗНД {znd_number} уже была напечатана. Напечатать еще раз?",
+                                      QMessageBox.Yes | QMessageBox.No) == QMessageBox.No:
+                    self.hide_loading()
+                    return
+            elif current_tab_index == 0 and znd_number in self.ozon_printed_znd:  # Вкладка OZON
+                if QMessageBox.question(self, "Предупреждение", 
+                                      f"Этикетка для ЗНД {znd_number} уже была напечатана. Напечатать еще раз?",
+                                      QMessageBox.Yes | QMessageBox.No) == QMessageBox.No:
+                    self.hide_loading()
+                    return
                 
             logger.info(f"Поиск этикетки для ЗНД: {znd_number}")
             
